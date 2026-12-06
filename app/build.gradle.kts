@@ -10,8 +10,8 @@ android {
         applicationId = "com.octavo.jarvis"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "2.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     compileOptions {
@@ -20,4 +20,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging { jniLibs { useLegacyPackaging = true } }
+}
+
+
+dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("androidx.core:core-ktx:1.13.1")
 }
