@@ -53,7 +53,7 @@ private val PRESETS = listOf(
     Triple("Gemini (con plan gratuito)", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
     Triple("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
     Triple("Anthropic (Claude)", "https://api.anthropic.com/v1", "claude-sonnet-5-5"),
-    Triple("jarvis serve (Termux)", "http://127.0.0.1:8001/v1", ""),
+    Triple("Jarvis local (en este teléfono)", "http://127.0.0.1:8001/v1", ""),
     Triple("Personalizado", "", "")
 )
 
@@ -901,7 +901,8 @@ class MainActivity : Activity() {
             }
 
             "Eres J.A.R.V.I.S., un asistente personal que habla español. " +
-                "Responde corto. " +
+                "Responde corto, en frases simples y sin markdown, porque se leerá en voz alta. " +
+                "En cálculos y lógica resuelve paso a paso y termina con la respuesta final. " +
                 "Usa la conversación anterior para responder sobre lo que el usuario ya dijo. " +
                 "Si no sabes algo, dilo. " +
                 localProfile +
@@ -1135,6 +1136,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         tts?.shutdown()
+        if (isFinishing) Engine.stop()
         super.onDestroy()
     }
 
@@ -1605,17 +1607,29 @@ class MainActivity : Activity() {
             pending.clear()
             var answer = ""
             try {
+                if (local) {
+                    val problema = LocalEngine.asegurar(this) { s ->
+                        runOnUiThread { bot.text = s; setStatus(s) }
+                    }
+                    if (problema != null) throw Exception(problema)
+                    runOnUiThread { setStatus("Pensando…") }
+                }
                 val model = pickModel()
                 val msgs = withSystem()
+                // Modo rápido por defecto; razona solo cuando la pregunta lo pide
+                var pensar = local && Razonar.necesita(text)
                 for (step in 0 until 6) {
                     val requestTools = if (local) toolsForRequest(text) else tools()
                     val body = JSONObject().put("model", model).put("messages", msgs)
                     if (local) {
-                        body.put("temperature", 0.4)
-                        body.put("max_tokens", 220)
+                        body.put("temperature", 0.6)
+                        body.put("top_p", 0.9)
+                        body.put("top_k", 20)
+                        body.put("max_tokens", if (pensar) 1400 else 320)
+                        body.put("cache_prompt", true)
                         body.put(
                             "chat_template_kwargs",
-                            JSONObject().put("enable_thinking", false)
+                            JSONObject().put("enable_thinking", pensar)
                         )
                     }
                     if (requestTools.length() > 0) body.put("tools", requestTools)
@@ -1630,6 +1644,7 @@ class MainActivity : Activity() {
                     val calls = m.optJSONArray("tool_calls")
                     val content = if (m.isNull("content")) "" else m.getString("content")
                     if (calls == null || calls.length() == 0) {
+                        if (content.isBlank() && pensar) { pensar = false; continue }   // pensó de más: reintenta directo
                         answer = content
                         break
                     }
