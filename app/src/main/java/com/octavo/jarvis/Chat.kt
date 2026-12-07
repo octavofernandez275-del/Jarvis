@@ -6,85 +6,62 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Chat con el modelo local EN STREAMING: llama a onToken con cada fragmento apenas llega,
- * así se ve el texto y empieza la voz sin esperar la respuesta completa.
- * Es independiente de Engine.kt (que no se toca). Los valores de generación son los de tu Engine actual.
+ * Chat con el modelo local EN STREAMING.
+ *
+ * Dos modos:
+ *  - RAPIDO: sin razonamiento extendido. Respuesta inmediata (lo normal en conversación y por voz).
+ *  - RAZONAR: el modelo "piensa" antes de contestar (cálculos, lógica, comparaciones).
+ *    Lo que piensa NO se muestra ni se dice; solo se avisa con onPensando().
+ *    Si piensa tanto que se queda sin texto, se repite la pregunta en modo RAPIDO.
  *
  * Si onToken lanza una excepción (por ejemplo, el usuario interrumpe), se cierra la conexión
  * y llama-server deja de generar.
  */
 object Chat {
-    private const val TEMPERATURA = 0.6
-    // SIN TOPE: -1 = el modelo escribe hasta terminar por sí mismo (llama-server con --context-shift nunca se queda sin lugar).
-    private const val SIN_LIMITE = -1
-    private const val MAX_TOKENS = SIN_LIMITE
+    enum class Modo { RAPIDO, RAZONAR }
 
-    // Presupuesto del pedido (sin contar la respuesta): 60 % del contexto a ~3 letras por token; el resto queda para responder.
-    // Con la conversación larga se descarta lo MÁS VIEJO automáticamente.
-    private val PRESUPUESTO_CHARS get() = Engine.contexto * 3 * 60 / 100
+    private const val MAX_TOKENS_RAPIDO = 320
+    private const val MAX_TOKENS_RAZONAR = 1400
 
-    /**
-     * Recorta el historial: conserva los mensajes "system" del principio y los mensajes más recientes que entren
-     * en el presupuesto. El último mensaje (lo que se acaba de pedir) nunca se descarta.
-     */
-    fun recortar(messages: List<Pair<String, String>>): List<Pair<String, String>> {
-        val sistema = messages.takeWhile { it.first == "system" }
-        val resto = messages.drop(sistema.size)
-        var usado = sistema.sumOf { it.second.length }
-        if (usado + resto.sumOf { it.second.length } <= PRESUPUESTO_CHARS) return messages   // entra todo: no se toca
-        val quedan = ArrayDeque<Pair<String, String>>()
-        for (m in resto.asReversed()) {
-            if (quedan.isNotEmpty() && usado + m.second.length > PRESUPUESTO_CHARS) break
-            quedan.addFirst(m)
-            usado += m.second.length
-        }
-        // Después de lo "system" el modelo espera un mensaje del usuario, no una respuesta suelta
-        while (quedan.size > 1 && quedan.first().first == "assistant") quedan.removeFirst()
-        return sistema + quedan
-    }
-
-    /** Chat normal: usa la temperatura y el largo máximo de siempre. */
-    fun stream(messages: List<Pair<String, String>>, onToken: (String) -> Unit): Unit =
-        stream(messages, MAX_TOKENS, TEMPERATURA, onToken)
-
-    /** Igual, pero con largo máximo y temperatura propios (lo usan las tareas de Jarvis). */
-    fun completar(
-        messages: List<Pair<String, String>>, maxTokens: Int, temperatura: Double,
-        esquema: JSONObject? = null, onToken: (String) -> Unit = {}
-    ): String {
-        val sb = StringBuilder()
-        stream(messages, maxTokens, temperatura, esquema) { t -> sb.append(t); onToken(t) }
-        return sb.toString().trim()
-    }
-
-    fun stream(messages: List<Pair<String, String>>, maxTokens: Int, temperatura: Double, onToken: (String) -> Unit): Unit =
-        stream(messages, maxTokens, temperatura, null, onToken)
-
-    /** Con esquema, llama-server obliga al modelo a responder un JSON válido con esa forma (incluso un modelo chico). */
     fun stream(
-        messages: List<Pair<String, String>>, maxTokens: Int, temperatura: Double,
-        esquema: JSONObject?, onToken: (String) -> Unit
+        messages: List<Pair<String, String>>,
+        modo: Modo = Modo.RAPIDO,
+        onPensando: () -> Unit = {},
+        onToken: (String) -> Unit
     ) {
-        Hilos.maxima()                 // este hilo (el que espera y entrega la respuesta) con prioridad máxima
-        Engine.reforzarPrioridad()     // y los del motor otra vez, por si crearon hilos nuevos
+        val n = intento(messages, modo, onPensando, onToken)
+        if (n > 0) return
+        if (modo == Modo.RAZONAR && intento(messages, Modo.RAPIDO, onPensando, onToken) > 0) return
+        throw Exception("El modelo no devolvió texto.")
+    }
+
+    /** Una petición al servidor. Devuelve cuántos caracteres de respuesta visible llegaron. */
+    private fun intento(
+        messages: List<Pair<String, String>>,
+        modo: Modo,
+        onPensando: () -> Unit,
+        onToken: (String) -> Unit
+    ): Int {
+        val pensar = modo == Modo.RAZONAR
         val arr = JSONArray()
-        recortar(messages).forEach { arr.put(JSONObject().put("role", it.first).put("content", it.second)) }
+        messages.forEach { arr.put(JSONObject().put("role", it.first).put("content", it.second)) }
         val body = JSONObject()
             .put("stream", true)
-            .put("temperature", temperatura)
-            .put("max_tokens", SIN_LIMITE)   // el parámetro maxTokens se conserva por compatibilidad, pero ya no limita
-            .put("cache_prompt", true)                                              // reutilizar lo ya procesado
-            .put("chat_template_kwargs", JSONObject().put("enable_thinking", false)) // sin razonamiento extendido
+            .put("temperature", 0.6)
+            .put("top_p", if (pensar) 0.95 else 0.9)
+            .put("top_k", 20)
+            .put("max_tokens", if (pensar) MAX_TOKENS_RAZONAR else MAX_TOKENS_RAPIDO)
+            .put("cache_prompt", true)                                                  // reutiliza lo ya procesado
+            .put("chat_template_kwargs", JSONObject().put("enable_thinking", pensar))   // razonar solo si hace falta
             .put("messages", arr)
-        if (esquema != null) body.put("response_format", JSONObject().put("type", "json_object").put("schema", esquema))
 
         val c = URL("http://127.0.0.1:${Engine.PORT}/v1/chat/completions").openConnection() as HttpURLConnection
+        var total = 0
         try {
             c.requestMethod = "POST"
             c.doOutput = true
             c.connectTimeout = 10_000
-            c.useCaches = false
-            c.readTimeout = 0   // sin tiempo límite: la respuesta puede ser tan larga como haga falta
+            c.readTimeout = 240_000
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("Accept", "text/event-stream")
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -95,8 +72,8 @@ object Chat {
                 throw Exception("El servidor respondió $code: ${err.take(300)}")
             }
 
-            var total = 0
-            var fin = ""
+            val filtro = FiltroPensar()
+            var avisado = false
             c.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
                 while (true) {
                     val line = r.readLine() ?: break
@@ -109,23 +86,106 @@ object Chat {
                         throw Exception("El servidor informó un error: ${it.optString("message")}")
                     }
                     val ch = j.optJSONArray("choices")?.optJSONObject(0) ?: continue
-                    if (!ch.isNull("finish_reason")) fin = ch.optString("finish_reason")
-                    val d = ch.optJSONObject("delta")
-                    // El primer fragmento trae content = null: se ignora
-                    if (d != null && !d.isNull("content")) {
-                        val t = d.optString("content", "")
-                        if (t.isNotEmpty()) {
-                            total += t.length
-                            onToken(t)
+                    val d = ch.optJSONObject("delta") ?: continue
+
+                    // Razonamiento interno: no se muestra, solo se avisa una vez
+                    if (!avisado && !d.isNull("reasoning_content") && d.optString("reasoning_content").isNotEmpty()) {
+                        avisado = true
+                        onPensando()
+                    }
+                    if (!d.isNull("content")) {
+                        val visible = filtro.entrada(d.optString("content", ""))
+                        if (visible.isNotEmpty()) {
+                            total += visible.length
+                            onToken(visible)
                         }
                     }
                 }
             }
-            if (total == 0) {
-                throw Exception("El modelo no devolvió texto (motivo: ${fin.ifEmpty { "desconocido" }}).")
+            val resto = filtro.fin()
+            if (resto.isNotEmpty()) {
+                total += resto.length
+                onToken(resto)
             }
         } finally {
             c.disconnect()
         }
+        return total
+    }
+
+    /** Quita los bloques <think>...</think> si el servidor los deja dentro del texto (aunque lleguen partidos). */
+    private class FiltroPensar {
+        private val sb = StringBuilder()
+        private var dentro = false
+
+        fun entrada(t: String): String {
+            sb.append(t)
+            val out = StringBuilder()
+            while (true) {
+                if (dentro) {
+                    val i = sb.indexOf(CIERRA)
+                    if (i >= 0) {
+                        sb.delete(0, i + CIERRA.length)
+                        dentro = false
+                    } else {
+                        val guardar = minOf(sb.length, CIERRA.length - 1)
+                        sb.delete(0, sb.length - guardar)
+                        break
+                    }
+                } else {
+                    val i = sb.indexOf(ABRE)
+                    if (i >= 0) {
+                        out.append(sb, 0, i)
+                        sb.delete(0, i + ABRE.length)
+                        dentro = true
+                    } else {
+                        val retener = prefijoFinal()
+                        out.append(sb, 0, sb.length - retener)
+                        sb.delete(0, sb.length - retener)
+                        break
+                    }
+                }
+            }
+            return out.toString()
+        }
+
+        /** Lo que quedó retenido al terminar (nada si seguía dentro de un bloque de pensamiento). */
+        fun fin(): String {
+            val s = if (dentro) "" else sb.toString()
+            sb.setLength(0)
+            return s
+        }
+
+        /** Cuántos caracteres del final podrían ser el comienzo de "<think>". */
+        private fun prefijoFinal(): Int {
+            val max = minOf(sb.length, ABRE.length - 1)
+            for (n in max downTo 1) {
+                if (ABRE.startsWith(sb.substring(sb.length - n))) return n
+            }
+            return 0
+        }
+
+        private companion object {
+            const val ABRE = "<think>"
+            const val CIERRA = "</think>"
+        }
+    }
+}
+
+/** Decide si una pregunta merece "pensar" (más lento, más fiable) o contestarse al instante. */
+object Razonar {
+    private val rxPalabras = Regex(
+        """\b(razona|razonar|piensa|piensalo|analiza|analizame|calcula|calcular|resuelve|resolver|demuestra|""" +
+            """paso a paso|por que|porque|explica|explicame|compara|diferencia entre|ventajas|desventajas|""" +
+            """conviene|que pasaria|acertijo|logica|ecuacion|probabilidad|porcentaje|cuanto es|cuantos|cuantas|""" +
+            """estrategia|pros y contras|mejor opcion|depura|encuentra el error)\b"""
+    )
+    private val rxCuenta = Regex("""\d+\s*[+\-*/x×÷^%]\s*\d+""")
+
+    fun necesita(texto: String): Boolean {
+        val f = Parsers.fold(texto.trim())
+        if (f.length > 220) return true
+        if (rxCuenta.containsMatchIn(f)) return true
+        return rxPalabras.containsMatchIn(f)
     }
 }

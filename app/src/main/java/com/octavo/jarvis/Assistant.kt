@@ -8,12 +8,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.os.SystemClock
-import android.util.Log
 import android.widget.Toast
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
 
 /** Se lanza dentro del callback de tokens para abortar una respuesta en curso. */
 private class Cancelado : RuntimeException()
@@ -38,17 +33,11 @@ object Assistant {
     }
 
     private const val SISTEMA = "Eres J.A.R.V.I.S., el asistente personal del usuario. " +
-        "Hablas en español natural y con elegancia serena, como un mayordomo digital: cortés, preciso, con un toque sutil de ingenio seco " +
-        "(puedes llamar «señor» al usuario de vez en cuando, sin exagerar). Respuestas breves y directas; sin muletillas ni signos raros, porque se leen en voz alta. " +
-        "Si no sabes algo, lo dices con honestidad."
-    // El historial crece hasta HIST_MAX mensajes y entonces se recorta de golpe a ~HIST_KEEP. Así el inicio
-    // del prompt no cambia en cada turno y llama-server reutiliza su caché en lugar de reprocesar todo.
-    // Nunca queda con menos contexto que antes (7-8 mensajes). Los topes por caracteres (~3,5 por token)
-    // evitan pasarse del contexto del modelo (Engine.contexto tokens) cuando las respuestas son largas.
-    private const val HIST_MAX = 24
-    private const val HIST_KEEP = 20
-    private val HIST_MAX_CHARS get() = Engine.contexto * 3 * 45 / 100
-    private val HIST_KEEP_CHARS get() = Engine.contexto * 3 * 33 / 100
+        "Respondes siempre en español natural y claro. " +
+        "Tus respuestas se leen en voz alta: usa frases cortas, sin listas, sin markdown y sin emojis. " +
+        "Ve directo a la respuesta y solo te extiendes si la pregunta lo necesita. " +
+        "En cálculos y problemas de lógica, resuelve paso a paso y termina con la respuesta final. " +
+        "No inventes datos, nombres ni cifras: si no lo sabes o no estás seguro, dilo con honestidad."
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var app: Context
@@ -69,8 +58,6 @@ object Assistant {
         private set
 
     @Volatile var listo = false           // el motor arrancó al menos una vez
-        private set
-    @Volatile var modeloListo = false     // el modelo ya está descargado y verificado: se puede escribir mientras el motor carga
         private set
     @Volatile private var arrancando = false
     @Volatile var ocupado = false         // hay una respuesta del modelo en curso
@@ -93,54 +80,25 @@ object Assistant {
         if (iniciado) return
         iniciado = true
         app = ctx.applicationContext
-        Engine.calcularContexto(app)           // presupuestos de texto según el contexto que el teléfono aguanta
-        registrarCierres()                     // "caja negra": guarda el motivo de un cierre inesperado
-        cargarContexto()                       // retoma la conversación reciente si la app se había cerrado
-        Termico.iniciar(app)
         EngineManager.iniciar(app)
         JarvisService.crearCanales(app)
 
         voiceOut = VoiceOutput(app)
         voiceOut.onProblem = { msg -> toast(msg) }
         voiceOut.onIdle = { alTerminarDeHablar() }
-        voiceOut.preparar()                    // carga la lista de voces disponibles para poder elegir
 
         voiceIn = VoiceInput(app)
         voiceIn.onStart = { ui?.escuchando(true) }
-        voiceIn.onEnd = { ui?.escuchando(false); HandsFree.alTerminarEscucha() }
-        voiceIn.onSpeechStart = { if (!HandsFree.ignoraInicioDeVoz) interrupt() }               // si empiezo a hablar, Jarvis se calla
-        voiceIn.onPartial = { t -> ui?.parcial(t); HandsFree.alParcial(t) }
+        voiceIn.onEnd = { ui?.escuchando(false) }
+        voiceIn.onSpeechStart = { interrupt() }               // si empiezo a hablar, Jarvis se calla
+        voiceIn.onPartial = { t -> ui?.parcial(t) }
         voiceIn.onResult = { t -> alResultadoVoz(t) }
         voiceIn.onNoSpeech = {
             if (HandsFree.activo) HandsFree.alSilencio() else toast("No te escuché. Toca el micrófono y habla.")
         }
         voiceIn.onError = { msg ->
-            if (!(HandsFree.activo && HandsFree.vigia)) toast(msg)   // en escucha activa no se llena la pantalla de avisos
-            if (HandsFree.activo) HandsFree.alSilencio(true)
-        }
-    }
-
-    // ---------- Caja negra: motivo de un cierre inesperado ----------
-
-    private fun archivoError() = File(app.filesDir, "ultimo_error.txt")
-
-    /** Si la app se cierra por un error, guarda cuál fue; al abrirla de nuevo se muestra en la conversación. */
-    private fun registrarCierres() {
-        val anterior = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { hilo, e ->
-            try {
-                archivoError().writeText("${java.util.Date()} · hilo ${hilo.name}\n" + Log.getStackTraceString(e))
-            } catch (_: Exception) {
-            }
-            anterior?.uncaughtException(hilo, e)
-        }
-        try {
-            val f = archivoError()
-            if (f.exists()) {
-                emitir("\n[Cierre inesperado anterior]\n" + f.readText().take(900) + "\n")
-                f.delete()
-            }
-        } catch (_: Exception) {
+            toast(msg)
+            if (HandsFree.activo) HandsFree.alSilencio()
         }
     }
 
@@ -154,23 +112,15 @@ object Assistant {
             EngineManager.retener()   // que no se apague mientras carga
             try {
                 estado("Revisando el modelo…")
-                var ok = try { Engine.download(app) { estado("Descargando ${Engine.modeloActual(app).nombre}… $it %") } } catch (e: Exception) { false }
-                if (!ok && Engine.modeloActual(app).id != "pequeno") {      // el modelo grande falló: se vuelve al de siempre
-                    Ajustes.fijarModelo(app, "pequeno")
-                    estado("No pude bajar el modelo elegido. Vuelvo al modelo pequeño…")
-                    ok = Engine.download(app) { estado("Descargando modelo… $it %") }
-                }
+                val ok = Engine.download(app) { estado("Descargando modelo… $it %") }
                 if (!ok) {
                     estado("No se pudo descargar el modelo. Revisa tu internet y reabre la app.")
                     return@Thread
                 }
-                modeloListo = true
-                main.post { ui?.habilitar() }     // ya se puede escribir mientras el motor carga
-                Thread.sleep(600)                 // deja que la pantalla termine de dibujarse antes de la carga pesada
-                if (EngineManager.asegurar(app) { estado("Cargando el motor… ya puedes escribir, respondo apenas termine") }) {
+                if (EngineManager.asegurar(app) { estado(it) }) {
                     listo = true
                     estado("Jarvis listo")
-                    calentarMotor()
+                    main.post { ui?.habilitar() }
                 } else {
                     estado("El motor no arrancó:\n" + Engine.lastLog())
                 }
@@ -183,30 +133,11 @@ object Assistant {
         }.start()
     }
 
-    /**
-     * Precalentamiento: manda el prompt del sistema con 1 solo token de respuesta, así llama-server deja ese prefijo
-     * ya procesado en su caché y la primera pregunta real no lo lee de cero. Si hay una respuesta en curso, no hace nada.
-     */
-    private fun calentarMotor() {
-        Thread {
-            try {
-                if (ocupado) return@Thread
-                Chat.stream(listOf("system" to systemPrompt()), 1, 0.0) { }
-            } catch (_: Exception) {
-            }
-        }.start()
-    }
-
-    /** Carga el motor en segundo plano si el modelo ya está descargado (arranque del teléfono, reinicio del servicio). */
-    fun arrancarSiHayModelo() {
-        if (Engine.modelFile(app).exists()) arrancar()
-    }
-
     /** Al volver a la app: si el motor se apagó por inactividad, lo enciende en segundo plano. */
     fun despertar() {
         if (!listo || arrancando) return
         Thread {
-            if (EngineManager.asegurar(app) { estado(it) }) { estado("Jarvis listo"); calentarMotor() }
+            if (EngineManager.asegurar(app) { estado(it) }) estado("Jarvis listo")
             else estado("El motor no arrancó:\n" + Engine.lastLog())
         }.start()
     }
@@ -235,8 +166,8 @@ object Assistant {
 
     private fun alResultadoVoz(texto: String) {
         ui?.parcial("")
-        val t = HandsFree.filtrar(texto) ?: return   // cierre, eco, o no iba dirigido a Jarvis
-        enviarVoz(t)
+        if (HandsFree.alResultado(texto)) return   // frase de cierre del manos libres
+        enviarVoz(texto)
     }
 
     /** Dictado: si la respuesta anterior aún se está cancelando, queda en espera. */
@@ -269,12 +200,13 @@ object Assistant {
 
     // ---------- Pregunta: primero comandos, luego el modelo ----------
 
-    /** Prompt del sistema ESTABLE (base + fecha): nunca cambia entre preguntas, así la caché de llama-server lo reutiliza. */
-    private fun systemPrompt(): String = SISTEMA + " Hoy es ${Parsers.fechaHoy()}."
-
-    /** Lo que sí cambia en cada pregunta (memoria del usuario): va al final, en el último mensaje, no al inicio. */
-    private fun memoriaDinamica(): String =
-        Memory.bloqueParaPrompt(app, history.lastOrNull { it.first == "user" }?.second.orEmpty())
+    /** Prompt del sistema: base + fecha de hoy + lo que el usuario pidió recordar. */
+    private fun systemPrompt(): String {
+        // Solo la FECHA (no la hora): así el prompt no cambia en cada pregunta y llama-server
+        // puede reutilizar su caché y no reprocesar todo (en el teléfono eso tarda).
+        val memoria = Memory.bloqueParaPrompt(app)
+        return SISTEMA + " Hoy es ${Parsers.fechaHoy()}." + if (memoria.isEmpty()) "" else "\n\n$memoria"
+    }
 
     private fun ask(text: String) {
         // 1) Comandos del celular y memoria: sin gastar IA ni batería
@@ -298,84 +230,38 @@ object Assistant {
         // 2) Todo lo demás lo contesta el modelo
         ocupado = true
         val miGen = ++genId
-        HandsFree.alEmpezarAHablar()                // apaga el micrófono mientras Jarvis piensa y habla
         val ticket = voiceOut.startReply()          // empieza una respuesta hablada nueva
-        val vozEnVivo = Ajustes.vozEnVivo(app)
-        // Por defecto la voz NO se prepara ni habla mientras el modelo escribe: así no le quita CPU
-        if (vozEnVivo) voiceOut.preparar()
-        // Modo por defecto: solo se muestra tu mensaje; la respuesta aparece COMPLETA cuando termina de generarse
-        emitir(if (vozEnVivo) "\nTú: $text\nJarvis: " else "\nTú: $text\n")
+        emitir("\nTú: $text\nJarvis: ")
         history.add("user" to text)
-        // Memoria: anota solo lo que el usuario cuenta de sí mismo (nombre, dónde vive, gustos…) y se lo avisa
-        try {
-            val aprendido = Memory.aprender(app, text)
-            if (aprendido.isNotEmpty()) emitir("\nMemoria: 🧠 Anotado: " + aprendido.joinToString(" · ") + "\n")
-        } catch (_: Exception) {}
-        recortarHistorial()
-        // Búsqueda en vivo: si la pregunta es de datos o actualidad, se busca en internet mientras arranca el motor
-        val previo = history.dropLast(1).lastOrNull { it.first == "user" }?.second
-        val consultaWeb = if (text.trim().split(Regex("\\s+")).size < 5 && previo != null) "$previo $text" else text
-        val buscarWeb = Ajustes.busquedaEnChat(app) && Web.necesitaInternet(text)
-        val webListo = arrayOfNulls<Pair<String, List<String>>>(1)
-        val hiloWeb = if (buscarWeb) Thread {
-            Hilos.maxima()
-            try { webListo[0] = Web.contextoEnVivo(consultaWeb) } catch (_: Exception) {}
-        }.also { it.isDaemon = true; it.start() } else null
+        while (history.size > 8) history.removeAt(0)
+        val msgs = listOf("system" to systemPrompt()) + history
         generando = true
-        Agente.cederMotor = true                    // si una tarea está usando el motor, lo suelta para atenderte
         renovarSueno()                              // CPU despierta mientras piensa
         EngineManager.retener()
         Thread {
-            Hilos.maxima()
             val reply = StringBuilder()
             var cancelado = false
-            val t0 = SystemClock.elapsedRealtime()
-            var tListo = t0          // motor listo
-            var tPrimero = 0L        // llegó la primera palabra
-            var tokens = 0
-            var fuentesWeb: List<String> = emptyList()
             try {
                 // Si el motor se apagó por inactividad, aquí se vuelve a encender
                 if (!EngineManager.asegurar(app) { estado(it) }) throw Exception("el motor no arrancó")
-                if (hiloWeb != null) { estado("Buscando en internet…"); try { hiloWeb.join(15_000) } catch (_: InterruptedException) {} }
-                tListo = SystemClock.elapsedRealtime()
-                estado("Respondiendo…")
-                val web = webListo[0]
-                fuentesWeb = web?.second.orEmpty()
-                // Prefijo estable (sistema + historial) para reutilizar la caché; lo variable (memoria, web) va pegado al último mensaje.
-                val extra = memoriaDinamica().let { if (it.isEmpty()) "" else "\n\n[Datos del usuario]\n$it" } + (web?.first ?: "")
-                val hist = if (extra.isEmpty() || history.isEmpty() || history.last().first != "user") history
-                    else history.dropLast(1) + (history.last().first to history.last().second + extra)
-                val msgs = listOf("system" to systemPrompt()) + hist
-                Chat.stream(msgs) { t ->
+                // Preguntas de cálculo, lógica o análisis: el modelo piensa primero; el resto, al instante
+                val modo = if (Razonar.necesita(text)) Chat.Modo.RAZONAR else Chat.Modo.RAPIDO
+                Chat.stream(msgs, modo, { if (miGen == genId) estado("Pensando…") }) { t ->
                     if (miGen != genId) throw Cancelado()   // el usuario interrumpió
-                    if (tokens == 0) tPrimero = SystemClock.elapsedRealtime()
-                    tokens++
                     reply.append(t)
-                    if (vozEnVivo) {                        // modo "en vivo": el texto aparece y se habla a medida que llega
-                        emitir(t)
-                        voiceOut.feed(ticket, t)
-                    }
+                    emitir(t)
+                    voiceOut.feed(ticket, t)                // se habla frase por frase
                 }
             } catch (e: Cancelado) {
                 cancelado = true
             } catch (e: Exception) {
                 emitir("\n[error: ${e.message}]")
             }
-            if (reply.isNotEmpty()) {
-                history.add("assistant" to reply.toString())
-                guardarContexto()
-            } else if (cancelado && history.isNotEmpty()) {
-                history.removeAt(history.lastIndex)  // no dejar un "user" suelto
-            }
-            if (!vozEnVivo && reply.isNotEmpty()) {
-                // Modo por defecto: primero se muestra la respuesta completa y recién entonces empieza la voz (de corrido)
-                emitirYa("Jarvis: " + reply.toString().trim() + (if (cancelado) " […]" else "") + pieFuentes(fuentesWeb, cancelado) + "\n")
-                if (!cancelado) voiceOut.feed(ticket, reply.toString())
-            }
+            if (reply.isNotEmpty()) history.add("assistant" to reply.toString())
+            else if (cancelado && history.isNotEmpty()) history.removeAt(history.lastIndex)  // no dejar un "user" suelto
             voiceOut.endReply(ticket)                       // habla lo que quede (si no se cortó)
-            if (vozEnVivo) { emitir(pieFuentes(fuentesWeb, cancelado)); emitir("\n") }
-            if (tokens > 0 && !cancelado) mostrarMedicion(tListo - t0, tPrimero - tListo, SystemClock.elapsedRealtime() - tPrimero, tokens)
+            if (listo) estado("Jarvis listo")
+            emitir("\n")
             generando = false
             EngineManager.soltar()
             val siguiente = synchronized(lock) { ocupado = false; pending.also { pending = null } }
@@ -384,80 +270,6 @@ object Assistant {
                 if (siguiente != null) ask(siguiente)
             }
         }.start()
-    }
-
-    // ---------- Contexto reciente (sobrevive al cierre de la app) ----------
-
-    private fun archivoContexto() = File(app.filesDir, "contexto.json")
-
-    /** Guarda los últimos mensajes de la conversación. */
-    private fun guardarContexto() {
-        try {
-            val arr = JSONArray()
-            history.takeLast(HIST_KEEP).forEach { arr.put(JSONObject().put("r", it.first).put("c", it.second)) }
-            val f = archivoContexto()
-            val tmp = File(app.filesDir, "contexto.json.tmp")
-            tmp.writeText(arr.toString())
-            if (!tmp.renameTo(f)) { f.writeText(tmp.readText()); tmp.delete() }
-        } catch (_: Exception) {
-        }
-    }
-
-    /** Recupera la conversación reciente al abrir la app (empieza por el usuario y termina en una respuesta). */
-    private fun cargarContexto() {
-        try {
-            val f = archivoContexto()
-            if (!f.exists()) return
-            val arr = JSONArray(f.readText())
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                history.add(o.getString("r") to o.getString("c"))
-            }
-            while (history.isNotEmpty() && history[0].first != "user") history.removeAt(0)
-            if (history.isNotEmpty() && history.last().first == "user") history.removeAt(history.lastIndex)
-        } catch (e: Exception) {
-            history.clear()
-        }
-    }
-
-    /** "Nueva conversación": olvida el contexto reciente (no toca lo que pediste recordar). */
-    fun nuevaConversacion() {
-        history.clear()
-        archivoContexto().delete()
-    }
-
-    /** Enlaces de las páginas que se consultaron para contestar (solo se muestran; la voz no los lee). */
-    private fun pieFuentes(urls: List<String>, cancelado: Boolean): String =
-        if (urls.isEmpty() || cancelado) "" else "\n\nFuentes:\n" + urls.mapIndexed { i, u -> "[${i + 1}] $u" }.joinToString("\n")
-
-    /** Recorta el historial por tandas (ver HIST_MAX) y lo deja siempre empezando por un mensaje del usuario. */
-    private fun recortarHistorial() {
-        fun chars() = history.sumOf { it.second.length }
-        if (history.size <= HIST_MAX && chars() <= HIST_MAX_CHARS) return
-        while (history.size > 1 && (history.size > HIST_KEEP || chars() > HIST_KEEP_CHARS)) {
-            val quitado = history.removeAt(0)
-            if (quitado.first == "user") try { Memory.agregarTema(app, quitado.second) } catch (_: Exception) {}   // queda anotado de qué se habló
-        }
-        while (history.size > 1 && history[0].first != "user") history.removeAt(0)
-    }
-
-    /** Línea de estado con los tiempos de la última respuesta, para comparar mejoras con números reales. */
-    private fun mostrarMedicion(motorMs: Long, esperaMs: Long, generacionMs: Long, tokens: Int) {
-        val tps = if (generacionMs > 300) tokens * 1000f / generacionMs else 0f
-        val motor = if (motorMs > 1000) " · motor %.0f s".format(motorMs / 1000f) else ""
-        val tb = Ajustes.hilosLecturaEfectivos(app)
-        val hilos = Ajustes.hilosEfectivos(app).toString() + (if (tb > 0) "/$tb" else "") +
-            (if (Ajustes.nucleosFijos(app)) " fijos" else "")
-        val calor = if (Termico.nivel(app) >= Termico.TIBIO) " · " + Termico.descripcion(app) else ""
-        val prio = if (Ajustes.prioridadMaxima(app)) " · prioridad máx" else ""
-        estado("Jarvis listo · primera palabra %.1f s · %.1f tok/s · hilos %s%s%s%s".format(esperaMs / 1000f, tps, hilos, prio, motor, calor))
-    }
-
-    /** Botón "repetir" de una burbuja: vuelve a decir ese texto en voz alta. */
-    fun repetirEnVoz(texto: String) {
-        if (texto.isBlank()) return
-        interrupt()
-        hablar(texto)
     }
 
     /** Muestra y dice la respuesta de un comando local (no pasa por el modelo ni por el historial). */
@@ -479,47 +291,18 @@ object Assistant {
     }
 
     private fun hablar(texto: String) {
-        HandsFree.alEmpezarAHablar()                // apaga el micrófono mientras Jarvis habla
         val t = voiceOut.startReply()
         voiceOut.feed(t, texto)
         voiceOut.endReply(t)
     }
 
     /** Agrega texto a la conversación y lo muestra si la pantalla está a la vista. */
-    // El texto que llega token a token se junta y se pasa a la pantalla cada ~120 ms:
-    // menos trabajo para el hilo principal, y el teclado no se siente lento mientras Jarvis escribe.
-    private val bufferUi = StringBuilder()
-    private var flushProgramado = false
-    private val flushUi = Runnable {
-        val t = synchronized(bufferUi) {
-            val s = bufferUi.toString()
-            bufferUi.setLength(0)
-            flushProgramado = false
-            s
-        }
-        if (t.isNotEmpty()) {
+    private fun emitir(t: String) {
+        main.post {
             transcript.append(t)
             if (transcript.length > 20_000) transcript.delete(0, transcript.length - 15_000)
             ui?.texto(t)
         }
-    }
-
-    private fun emitir(t: String) {
-        val programar = synchronized(bufferUi) {
-            bufferUi.append(t)
-            if (flushProgramado) false else { flushProgramado = true; true }
-        }
-        if (programar) main.postDelayed(flushUi, 120)
-    }
-
-    /** Muestra el texto YA (sin esperar la tanda): se usa para la respuesta completa, que debe verse antes de que empiece la voz. */
-    private fun emitirYa(t: String) {
-        synchronized(bufferUi) {
-            bufferUi.append(t)
-            flushProgramado = true
-        }
-        main.removeCallbacks(flushUi)
-        main.post(flushUi)
     }
 
     // ---------- Después de hablar ----------
