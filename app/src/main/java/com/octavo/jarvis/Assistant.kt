@@ -347,7 +347,7 @@ object Assistant {
                 val hist = if (extra.isEmpty() || history.isEmpty() || history.last().first != "user") history
                     else history.dropLast(1) + (history.last().first to history.last().second + extra)
                 val msgs = listOf("system" to systemPrompt()) + hist
-                Chat.stream(msgs) { t ->
+                val alToken: (String) -> Unit = { t ->
                     if (miGen != genId) throw Cancelado()   // el usuario interrumpió
                     if (tokens == 0) tPrimero = SystemClock.elapsedRealtime()
                     tokens++
@@ -356,6 +356,12 @@ object Assistant {
                         emitir(t)
                         voiceOut.feed(ticket, t)
                     }
+                }
+                // Rápido por defecto; razona solo cuando la pregunta lo pide (cálculo, lógica, "por qué", "compara"...)
+                if (Razonar.necesita(text)) {
+                    Chat.streamRazonar(msgs, { if (miGen == genId) estado("Pensando…") }, alToken)
+                } else {
+                    Chat.stream(msgs, alToken)
                 }
             } catch (e: Cancelado) {
                 cancelado = true
