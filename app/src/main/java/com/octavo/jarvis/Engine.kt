@@ -46,6 +46,7 @@ object Engine {
 
     val CATALOGO = listOf(
         Modelo("pequeno", "Qwen3.5 2B (el de siempre, rápido)", MODEL_URL, MODEL_NAME, 1.3, 3.0),
+        Modelo("ligero", "Qwen3.5 0.8B (ligero, el más rápido)", "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf", "modelo_08b.gguf", 0.55, 2.0),
         Modelo("mediano", "Qwen3 4B (más listo)", "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf", "modelo_4b.gguf", 2.5, 5.5),
         Modelo("grande", "Qwen3 8B (el más listo, más lento)", "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf", "modelo_8b.gguf", 5.0, 7.5),
     )

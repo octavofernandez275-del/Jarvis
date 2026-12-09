@@ -37,16 +37,17 @@ object Assistant {
         fun pedirPermiso(permiso: String)     // falta un permiso que solo la pantalla puede pedir
     }
 
+    // Prompt corto a propósito: en el teléfono leer el prompt cuesta segundos, y las respuestas cortas se generan antes.
     private const val SISTEMA = "Eres J.A.R.V.I.S., el asistente personal del usuario. " +
-        "Hablas en español natural y con elegancia serena, como un mayordomo digital: cortés, preciso, con un toque sutil de ingenio seco " +
-        "(puedes llamar «señor» al usuario de vez en cuando, sin exagerar). Respuestas breves y directas; sin muletillas ni signos raros, porque se leen en voz alta. " +
-        "Si no sabes algo, lo dices con honestidad."
+        "Hablas español natural, cortés y preciso, con un toque de ingenio seco; a veces llamas «señor» al usuario. " +
+        "Respondes en 1 a 3 frases, salvo que pidan más detalle; sin listas ni signos raros, porque se leen en voz alta. " +
+        "Si no sabes algo, lo dices."
     // El historial crece hasta HIST_MAX mensajes y entonces se recorta de golpe a ~HIST_KEEP. Así el inicio
     // del prompt no cambia en cada turno y llama-server reutiliza su caché en lugar de reprocesar todo.
     // Nunca queda con menos contexto que antes (7-8 mensajes). Los topes por caracteres (~3,5 por token)
     // evitan pasarse del contexto del modelo (Engine.contexto tokens) cuando las respuestas son largas.
-    private const val HIST_MAX = 24
-    private const val HIST_KEEP = 20
+    private const val HIST_MAX = 16
+    private const val HIST_KEEP = 10
     private val HIST_MAX_CHARS get() = Engine.contexto * 3 * 45 / 100
     private val HIST_KEEP_CHARS get() = Engine.contexto * 3 * 33 / 100
 
@@ -197,6 +198,17 @@ object Assistant {
         }.start()
     }
 
+    /** Cambio de modelo en caliente: apaga el motor y arrancar() descarga el modelo nuevo (si falta) y lo carga. */
+    fun recargarModelo() {
+        if (arrancando || ocupado) return
+        Thread {
+            EngineManager.apagarYa()
+            listo = false
+            modeloListo = false
+            arrancar()
+        }.start()
+    }
+
     /** Carga el motor en segundo plano si el modelo ya está descargado (arranque del teléfono, reinicio del servicio). */
     fun arrancarSiHayModelo() {
         if (Engine.modelFile(app).exists()) arrancar()
@@ -296,6 +308,10 @@ object Assistant {
         }
 
         // 2) Todo lo demás lo contesta el modelo
+        if (!modeloListo) {                         // se está descargando o cambiando el modelo
+            responderLocal(text, Reply("Estoy cargando el modelo, dame unos segundos."))
+            return
+        }
         ocupado = true
         val miGen = ++genId
         HandsFree.alEmpezarAHablar()                // apaga el micrófono mientras Jarvis piensa y habla
@@ -347,7 +363,7 @@ object Assistant {
                 val hist = if (extra.isEmpty() || history.isEmpty() || history.last().first != "user") history
                     else history.dropLast(1) + (history.last().first to history.last().second + extra)
                 val msgs = listOf("system" to systemPrompt()) + hist
-                Chat.stream(msgs) { t ->
+                val alToken: (String) -> Unit = { t ->
                     if (miGen != genId) throw Cancelado()   // el usuario interrumpió
                     if (tokens == 0) tPrimero = SystemClock.elapsedRealtime()
                     tokens++
@@ -356,6 +372,15 @@ object Assistant {
                         emitir(t)
                         voiceOut.feed(ticket, t)
                     }
+                }
+                // Rápido por defecto; razona solo cuando la pregunta lo pide (cálculo, lógica, "por qué", "compara"...)
+                val ligero = Engine.modeloActual(app).id == "ligero"
+                if (ligero) {
+                    Chat.streamLigero(msgs, alToken)        // el 0.8B no razona (tiende a entrar en bucles)
+                } else if (Razonar.necesita(text)) {
+                    Chat.streamRazonar(msgs, { if (miGen == genId) estado("Pensando…") }, alToken)
+                } else {
+                    Chat.stream(msgs, alToken)
                 }
             } catch (e: Cancelado) {
                 cancelado = true

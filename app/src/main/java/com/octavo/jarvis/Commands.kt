@@ -53,7 +53,7 @@ object Commands {
     private val rxMemoriaAuto = Regex("""^(?:(activa|enciende|prende) (?:el )?aprendizaje(?: automatico| solo)?|(desactiva|apaga) (?:el )?aprendizaje(?: automatico| solo)?|(aprende|no aprendas) (?:cosas )?solo)$""")
     private val rxRespaldo = Regex("""^(?:respalda|respaldar|exporta|exportar|guarda una copia de|haz (?:un )?respaldo de) (?:la |mi |tu )?memoria$""")
     private val rxRestaura = Regex("""^(?:restaura|restaurar|importa|importar|recupera) (?:la |mi |tu )?memoria(?: desde el portapapeles)?$""")
-    private val rxModeloCambiar = Regex("""^(?:usa|pon|cambia a|cambia al|activa|quiero)(?: el)? modelo (pequeno|mediano|grande|actual|https?://\S+)$""")
+    private val rxModeloCambiar = Regex("""^(?:usa|pon|cambia a|cambia al|activa|quiero)(?: el)? modelo (pequeno|ligero|mediano|grande|actual|https?://\S+)$""")
     private val rxModeloInfo = Regex("""^(?:que|cual) modelo (?:usas|tienes|estas usando)$|^(?:lista|dime|muestra)(?: los| mis)? modelos$|^que modelos (?:hay|tienes|puedo usar)$""")
     private val rxBoxeo = Regex("""^(?:abre|abrir|inicia|iniciar|pon|juega|jugar|quiero jugar|vamos a jugar)(?: al| el| a| un)?(?: juego de)? (?:boxeo|box|jarvis boxeo|jarvis boxing)$|^(?:boxeo|jarvis boxeo)$""")
     private val rxContexto = Regex("""^(?:usa |pon |ajusta )?(?:el )?contexto(?: a| en| de)? (\d{4,6}|automatico|auto)$|^(?:cuanto|que) contexto (?:usas|tienes)$""")
@@ -110,6 +110,10 @@ object Commands {
     // Hora, fecha, batería
     private val rxHora = Regex("""^(?:(?:dime|decime|me dices|me puedes decir|me podrias decir) )?(?:la hora|que hora(?: es| son| tienes)?(?: ahora)?|cual es la hora)(?: actual)?$""")
     private val rxFecha = Regex("""^(?:(?:dime|decime|me dices) )?(?:que dia es(?: hoy)?|que fecha es(?: hoy)?|la fecha|cual es la fecha(?: de hoy)?|que dia estamos|a cuanto estamos|en que dia estamos)$""")
+    private val rxHoraEn = Regex("""^(?:(?:dime|decime|me dices|me puedes decir) )?(?:la hora|que hora(?: es| son)?)(?: ahora| actual)? (?:en|de) (?:la |el |los |las )?(.+)$""")
+    private val rxSaludo = Regex("""^(?:(?:oye|ok|hey|ey) )?(?:hola|holi|buenas|buen dia|buenos dias|buenas tardes|buenas noches|hey|ey)(?:[, ]+(?:jarvis|señor|senor))?$""")
+    private val rxGracias = Regex("""^(?:(?:muchas|mil) )?gracias(?:[, ]+(?:jarvis|señor|senor))?$""")
+    private val rxLlamado = Regex("""^(?:(?:oye|ok|hey) )?jarvis$""")
     private val rxBateria = Regex("""^(?:cuanta |que |cual es la |como esta la |dime la |dime el nivel de |nivel de |estado de la )?(?:bateria|carga)(?: me queda| tengo| tiene el celular| queda| tiene)?(?: de bateria)?$""")
 
     // Linterna, volumen, música
@@ -157,6 +161,7 @@ object Commands {
     private fun interpretar(ctx: Context, texto: String): Reply? {
         var orig = texto.trim().trim('¿', '¡', ' ', '.', '!', '?', ',')
         var f = Parsers.fold(orig)
+        saludoRapido(f)?.let { return it }          // "hola jarvis", "gracias": respuesta al instante, sin gastar el modelo
         // Quitar "Jarvis,", "por favor", "puedes"… (orig y f tienen siempre el mismo largo)
         repeat(3) {
             val m = rxPrefijo.find(f)
@@ -496,7 +501,8 @@ object Commands {
             val aviso = if (nuevo.ramMinGb > 0 && ram < nuevo.ramMinGb)
                 "\n⚠️ Tu teléfono tiene %.1f GB de RAM y este modelo pide ${nuevo.ramMinGb}: puede ir muy lento o cerrarse. Si pasa, di «usa modelo pequeno».".format(ram) else ""
             val peso = if (nuevo.gb > 0) " Se descargan ~${nuevo.gb} GB, mejor con Wi-Fi." else ""
-            return Reply("Listo: cambio a ${nuevo.nombre}.$peso Cierra y vuelve a abrir la app para que lo descargue y lo cargue. Si falla la descarga, vuelvo solo al modelo pequeño.$aviso")
+            return Reply("Listo: cambio a ${nuevo.nombre}.$peso Lo descargo si hace falta y lo cargo ahora, sin cerrar la app. Si falla la descarga, vuelvo solo al modelo pequeño.$aviso",
+                despues = { Assistant.recargarModelo() })
         }
         if (rxRespaldo.matches(f)) {
             val txt = Memory.exportar(ctx)
@@ -622,7 +628,56 @@ object Commands {
 
     // ---------- Hora, fecha, batería ----------
 
+    private fun saludoRapido(f: String): Reply? {
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (rxSaludo.matches(f)) {
+            val s = if (h in 5..11) "Buenos días" else if (h in 12..19) "Buenas tardes" else "Buenas noches"
+            return Reply("$s, señor. ¿En qué puedo ayudarle?")
+        }
+        if (rxGracias.matches(f)) return Reply("A sus órdenes, señor.")
+        if (rxLlamado.matches(f)) return Reply("Dígame, señor.")
+        return null
+    }
+
+    // Zonas horarias conocidas: (palabras clave, id de zona, nombre para decir en voz alta)
+    private val zonas: List<Triple<List<String>, String, String>> = listOf(
+        Triple(listOf("argentina", "buenos aires", "cordoba", "rosario", "mendoza", "corrientes", "tucuman", "salta"), "America/Argentina/Buenos_Aires", "Argentina"),
+        Triple(listOf("españa", "espana", "madrid", "barcelona", "valencia", "sevilla"), "Europe/Madrid", "España"),
+        Triple(listOf("mexico", "méxico", "cdmx", "guadalajara", "monterrey"), "America/Mexico_City", "México"),
+        Triple(listOf("colombia", "bogota", "bogotá", "medellin", "cali"), "America/Bogota", "Colombia"),
+        Triple(listOf("chile", "santiago"), "America/Santiago", "Chile"),
+        Triple(listOf("peru", "perú", "lima"), "America/Lima", "Perú"),
+        Triple(listOf("uruguay", "montevideo"), "America/Montevideo", "Uruguay"),
+        Triple(listOf("paraguay", "asuncion", "asunción"), "America/Asuncion", "Paraguay"),
+        Triple(listOf("bolivia", "la paz"), "America/La_Paz", "Bolivia"),
+        Triple(listOf("ecuador", "quito"), "America/Guayaquil", "Ecuador"),
+        Triple(listOf("venezuela", "caracas"), "America/Caracas", "Venezuela"),
+        Triple(listOf("brasil", "sao paulo", "são paulo", "rio de janeiro"), "America/Sao_Paulo", "Brasil"),
+        Triple(listOf("nueva york", "new york", "miami", "washington", "estados unidos", "eeuu", "usa"), "America/New_York", "Nueva York"),
+        Triple(listOf("los angeles", "los ángeles", "california", "san francisco"), "America/Los_Angeles", "Los Ángeles"),
+        Triple(listOf("londres", "reino unido", "inglaterra"), "Europe/London", "Londres"),
+        Triple(listOf("paris", "parís", "francia"), "Europe/Paris", "París"),
+        Triple(listOf("roma", "italia"), "Europe/Rome", "Roma"),
+        Triple(listOf("berlin", "berlín", "alemania"), "Europe/Berlin", "Berlín"),
+        Triple(listOf("tokio", "japon", "japón"), "Asia/Tokyo", "Tokio"),
+        Triple(listOf("china", "pekin", "pekín", "beijing", "shanghai"), "Asia/Shanghai", "China"),
+        Triple(listOf("dubai", "dubái", "emiratos"), "Asia/Dubai", "Dubái"),
+        Triple(listOf("sidney", "sydney", "australia"), "Australia/Sydney", "Sídney")
+    )
+
+    private fun horaEnZona(lugarPlegado: String): Reply {
+        val lugar = lugarPlegado.trim()
+        val z = zonas.firstOrNull { (claves, _, _) -> claves.any { lugar == it || " $lugar ".contains(" $it ") } }
+        if (z == null) {
+            return Reply("No conozco la zona horaria de «$lugar». Aquí son las ${Parsers.horaAhora()}.")
+        }
+        val t = java.time.ZonedDateTime.now(java.time.ZoneId.of(z.second))
+        val verbo = if (t.hour == 1) "es la" else "son las"
+        return Reply("En ${z.third} $verbo ${Parsers.hhmm(t.hour, t.minute)}.")
+    }
+
     private fun horaFecha(f: String): Reply? {
+        rxHoraEn.matchEntire(f)?.let { return horaEnZona(it.groupValues[1]) }
         if (rxHora.matches(f)) {
             val c = Calendar.getInstance()
             val h = c.get(Calendar.HOUR_OF_DAY)
