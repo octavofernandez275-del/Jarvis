@@ -214,8 +214,29 @@ object Web {
     fun esUrgente(q: String): Boolean = Regex("""\b(hoy|ayer|ultim[oa]s?|actual(es|idad)?|reciente|nuevo|nueva|202\d|precio|cotizaci[oó]n|noticias?|resultado|ahora|esta semana)\b""")
         .containsMatchIn(plegar(q))
 
-    /** ¿Conviene buscar en internet antes de contestar en el chat? Preguntas de hechos o actualidad sí; saludos, creatividad, cálculos y charla no. */
-    fun necesitaInternet(q: String): Boolean {
+    private val rxNoWeb = Regex("""\b(escribe|redacta|traduce|cuentame|chiste|poema|cancion|inventa|recuerdame|recuerda que|resume|corrige|programa|codigo|calcula|como estas|como te llamas|quien eres|tu nombre|que hora|que dia es|puedes|sabes|eres|usas|haces|este modo|hilos|modelo|motor|bateria|opinas|piensas|recomiendas|ayudame|organiza|planifica|prioriza|ideas?|consejo|charlemos|conversemos|hablame|platica)\b""")
+    private val rxSeguro = Regex("""\b(noticias?|ultimas noticias|cotizacion|precio del|precio de|dolar|euro|bitcoin|resultados? (?:de|del)|quien gano|cuando (?:es|juega|sale|se estrena)|estreno|ultima version|ultimos? (?:partidos?|resultados?)|pronostico|clima)\b""")
+    private val rxDudoso = Regex("""\b(quien es|quien fue|quienes son|cuando (?:nacio|murio|fue|se fundo)|donde (?:queda|esta|nacio)|capital de|cuanto (?:mide|pesa|cuesta|vale|dura)|que significa|definicion de|historia de|existe|diferencia entre)\b""")
+
+    /**
+     * 0 = no buscar (charla, tareas, preguntas sobre Jarvis: se contestan en local);
+     * 1 = dudoso (con el modo multimodelo decide el especialista de búsqueda; sin él, se busca);
+     * 2 = buscar seguro (actualidad: noticias, precios, resultados...).
+     */
+    fun nivelBusqueda(q: String): Int {
+        val t = plegar(q).trim()
+        if (t.split(Regex("\\s+")).size < 3) return 0
+        if (rxNoWeb.containsMatchIn(t)) return 0
+        if (rxSeguro.containsMatchIn(t)) return 2
+        if (rxDudoso.containsMatchIn(t)) return 1
+        return 0
+    }
+
+    /** Compatibilidad: solo lo seguro. */
+    fun necesitaInternet(q: String): Boolean = nivelBusqueda(q) == 2
+
+    /** (Versión anterior, sin uso) */
+    private fun necesitaInternetAntes(q: String): Boolean {
         val t = plegar(q).trim()
         val n = t.split(Regex("\\s+")).size
         if (n < 3) return false
@@ -228,7 +249,7 @@ object Web {
      * Búsqueda rápida para el chat: todos los buscadores a la vez con tiempo corto, lee las mejores páginas y devuelve
      * (texto para el prompt, enlaces usados). Vacío si no hubo nada útil.
      */
-    fun contextoEnVivo(q: String, maxCaracteres: Int = 6000): Pair<String, List<String>> {
+    fun contextoEnVivo(q: String, maxCaracteres: Int = 2200): Pair<String, List<String>> {
         val sinTexto = setOf("pdf", "jpg", "jpeg", "png", "gif", "webp", "mp3", "mp4", "zip", "docx", "xlsx", "pptx")
         val res = buscarTodo(listOf(q), 5, 14).filter { calidadDominio(it.url) > -1.0 && extension(it.url) !in sinTexto }
         if (res.isEmpty()) return "" to emptyList()

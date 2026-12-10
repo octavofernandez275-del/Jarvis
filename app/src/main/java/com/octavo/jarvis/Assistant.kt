@@ -37,16 +37,17 @@ object Assistant {
         fun pedirPermiso(permiso: String)     // falta un permiso que solo la pantalla puede pedir
     }
 
+    // Prompt corto a propósito: en el teléfono leer el prompt cuesta segundos, y las respuestas cortas se generan antes.
     private const val SISTEMA = "Eres J.A.R.V.I.S., el asistente personal del usuario. " +
-        "Hablas en español natural y con elegancia serena, como un mayordomo digital: cortés, preciso, con un toque sutil de ingenio seco " +
-        "(puedes llamar «señor» al usuario de vez en cuando, sin exagerar). Respuestas breves y directas; sin muletillas ni signos raros, porque se leen en voz alta. " +
-        "Si no sabes algo, lo dices con honestidad."
+        "Hablas español natural, cortés y preciso, con un toque de ingenio seco; a veces llamas «señor» al usuario. " +
+        "Respondes en 1 a 3 frases, salvo que pidan más detalle; sin listas ni signos raros, porque se leen en voz alta. " +
+        "Si no sabes algo, lo dices."
     // El historial crece hasta HIST_MAX mensajes y entonces se recorta de golpe a ~HIST_KEEP. Así el inicio
     // del prompt no cambia en cada turno y llama-server reutiliza su caché en lugar de reprocesar todo.
     // Nunca queda con menos contexto que antes (7-8 mensajes). Los topes por caracteres (~3,5 por token)
     // evitan pasarse del contexto del modelo (Engine.contexto tokens) cuando las respuestas son largas.
-    private const val HIST_MAX = 24
-    private const val HIST_KEEP = 20
+    private const val HIST_MAX = 16
+    private const val HIST_KEEP = 10
     private val HIST_MAX_CHARS get() = Engine.contexto * 3 * 45 / 100
     private val HIST_KEEP_CHARS get() = Engine.contexto * 3 * 33 / 100
 
@@ -197,6 +198,32 @@ object Assistant {
         }.start()
     }
 
+    /** Modo multimodelo: descarga (si faltan) los modelos de charla y búsqueda y deja todo listo. */
+    fun instalarMotores() {
+        Thread {
+            val problema = Motores.instalar(app) { s -> estado(s) }
+            if (problema == null) {
+                if (listo) estado("Jarvis listo")
+                emitir("\nJarvis: Modo multimodelo listo. Yo coordino; la charla y las búsquedas las llevan sus especialistas.\n")
+            } else {
+                Motores.activar(app, false)
+                estado(problema)
+                emitir("\nJarvis: $problema\n")
+            }
+        }.start()
+    }
+
+    /** Cambio de modelo en caliente: apaga el motor y arrancar() descarga el modelo nuevo (si falta) y lo carga. */
+    fun recargarModelo() {
+        if (arrancando || ocupado) return
+        Thread {
+            EngineManager.apagarYa()
+            listo = false
+            modeloListo = false
+            arrancar()
+        }.start()
+    }
+
     /** Carga el motor en segundo plano si el modelo ya está descargado (arranque del teléfono, reinicio del servicio). */
     fun arrancarSiHayModelo() {
         if (Engine.modelFile(app).exists()) arrancar()
@@ -296,6 +323,10 @@ object Assistant {
         }
 
         // 2) Todo lo demás lo contesta el modelo
+        if (!modeloListo) {                         // se está descargando o cambiando el modelo
+            responderLocal(text, Reply("Estoy cargando el modelo, dame unos segundos."))
+            return
+        }
         ocupado = true
         val miGen = ++genId
         HandsFree.alEmpezarAHablar()                // apaga el micrófono mientras Jarvis piensa y habla
@@ -315,11 +346,19 @@ object Assistant {
         // Búsqueda en vivo: si la pregunta es de datos o actualidad, se busca en internet mientras arranca el motor
         val previo = history.dropLast(1).lastOrNull { it.first == "user" }?.second
         val consultaWeb = if (text.trim().split(Regex("\\s+")).size < 5 && previo != null) "$previo $text" else text
-        val buscarWeb = Ajustes.busquedaEnChat(app) && Web.necesitaInternet(text)
+        // Internet solo cuando hace falta: actualidad -> siempre; datos dudosos -> con multimodelo decide el especialista de
+        // búsqueda (sin él se busca, como antes); charla, tareas y preguntas sobre Jarvis se contestan en local.
+        val nivel = if (Ajustes.busquedaEnChat(app)) Web.nivelBusqueda(text) else 0
+        val multi = Motores.activo(app)
+        val consultarEspecialista = nivel == 1 && multi
+        val buscarWeb = nivel == 2 || (nivel == 1 && !multi)
         val webListo = arrayOfNulls<Pair<String, List<String>>>(1)
-        val hiloWeb = if (buscarWeb) Thread {
+        val hiloWeb = if (buscarWeb || consultarEspecialista) Thread {
             Hilos.maxima()
-            try { webListo[0] = Web.contextoEnVivo(consultaWeb) } catch (_: Exception) {}
+            try {
+                val consulta = if (consultarEspecialista) Orquestador.consultaBusqueda(app, text) { estado(it) } else consultaWeb
+                if (consulta != null) webListo[0] = Web.contextoEnVivo(consulta, 2200)
+            } catch (_: Exception) {}
         }.also { it.isDaemon = true; it.start() } else null
         generando = true
         Agente.cederMotor = true                    // si una tarea está usando el motor, lo suelta para atenderte
@@ -337,7 +376,7 @@ object Assistant {
             try {
                 // Si el motor se apagó por inactividad, aquí se vuelve a encender
                 if (!EngineManager.asegurar(app) { estado(it) }) throw Exception("el motor no arrancó")
-                if (hiloWeb != null) { estado("Buscando en internet…"); try { hiloWeb.join(15_000) } catch (_: InterruptedException) {} }
+                if (hiloWeb != null) { estado("Buscando en internet…"); try { hiloWeb.join(if (consultarEspecialista) 60_000 else 15_000) } catch (_: InterruptedException) {} }
                 tListo = SystemClock.elapsedRealtime()
                 estado("Respondiendo…")
                 val web = webListo[0]
@@ -347,7 +386,7 @@ object Assistant {
                 val hist = if (extra.isEmpty() || history.isEmpty() || history.last().first != "user") history
                     else history.dropLast(1) + (history.last().first to history.last().second + extra)
                 val msgs = listOf("system" to systemPrompt()) + hist
-                Chat.stream(msgs) { t ->
+                val alToken: (String) -> Unit = { t ->
                     if (miGen != genId) throw Cancelado()   // el usuario interrumpió
                     if (tokens == 0) tPrimero = SystemClock.elapsedRealtime()
                     tokens++
@@ -355,6 +394,34 @@ object Assistant {
                     if (vozEnVivo) {                        // modo "en vivo": el texto aparece y se habla a medida que llega
                         emitir(t)
                         voiceOut.feed(ticket, t)
+                    }
+                }
+                // Rápido por defecto; razona solo cuando la pregunta lo pide (cálculo, lógica, "por qué", "compara"...)
+                // Multimodelo: la charla corriente la lleva el especialista de charla; el central coordina y es el respaldo
+                var atendido = false
+                if (nivel == 0 && web == null && multi && Orquestador.esCharla(text) &&
+                    Motores.asegurar(app, Motores.Rol.CHARLA) { estado(it) }) {
+                    estado("Respondiendo…")
+                    val msgsCharla = listOf("system" to (Orquestador.SISTEMA_CHARLA + " Hoy es ${Parsers.fechaHoy()}.")) +
+                        Orquestador.EJEMPLOS_CHARLA + hist
+                    try {
+                        Chat.streamEn(Motores.Rol.CHARLA, msgsCharla, alToken)
+                        atendido = true
+                    } catch (e: Cancelado) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (tokens > 0) throw e            // ya habló: no repetir; si falló al empezar, responde el central
+                    }
+                    Motores.usado(Motores.Rol.CHARLA)
+                }
+                if (!atendido) {
+                    val ligero = Engine.modeloActual(app).id == "ligero"
+                    if (ligero) {
+                        Chat.streamLigero(msgs, alToken)        // el 0.8B no razona (tiende a entrar en bucles)
+                    } else if (Razonar.necesita(text)) {
+                        Chat.streamRazonar(msgs, { if (miGen == genId) estado("Pensando…") }, alToken)
+                    } else {
+                        Chat.stream(msgs, alToken)
                     }
                 }
             } catch (e: Cancelado) {

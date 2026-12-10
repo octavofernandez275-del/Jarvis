@@ -46,6 +46,7 @@ object Engine {
 
     val CATALOGO = listOf(
         Modelo("pequeno", "Qwen3.5 2B (el de siempre, rápido)", MODEL_URL, MODEL_NAME, 1.3, 3.0),
+        Modelo("ligero", "Qwen3.5 0.8B (ligero, el más rápido)", "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf", "modelo_08b.gguf", 0.55, 2.0),
         Modelo("mediano", "Qwen3 4B (más listo)", "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf", "modelo_4b.gguf", 2.5, 5.5),
         Modelo("grande", "Qwen3 8B (el más listo, más lento)", "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf", "modelo_8b.gguf", 5.0, 7.5),
     )
@@ -110,14 +111,20 @@ object Engine {
     }
 
     /** Descarga con reanudación. Devuelve true si el modelo queda listo. */
-    fun download(ctx: Context, onProgress: (Int) -> Unit): Boolean {
-        val f = modelFile(ctx)
+    fun download(ctx: Context, onProgress: (Int) -> Unit): Boolean =
+        descargarA(modeloActual(ctx).url, modelFile(ctx), onProgress)
+
+    /** True si el archivo es un modelo GGUF completo (lo usan los motores especialistas). */
+    fun archivoValido(f: File): Boolean = modeloValido(f)
+
+    /** Descarga con reanudación de cualquier modelo a un archivo concreto. */
+    fun descargarA(url: String, f: File, onProgress: (Int) -> Unit): Boolean {
         if (modeloValido(f)) return true
         if (f.exists()) { f.delete(); sello(f).delete() }   // dañado o incompleto: se descarga de nuevo
         f.parentFile?.mkdirs()
         val part = File(f.path + ".part")
         val have = if (part.exists()) part.length() else 0L
-        val c = URL(modeloActual(ctx).url).openConnection() as HttpURLConnection
+        val c = URL(url).openConnection() as HttpURLConnection
         c.instanceFollowRedirects = true
         c.connectTimeout = 15000
         c.readTimeout = 30000
