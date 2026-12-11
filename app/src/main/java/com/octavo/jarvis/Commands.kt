@@ -43,7 +43,13 @@ object Commands {
     private val rxSi = Regex("""^(?:si|sii|claro|confirmo|dale|borralo|adelante)\b""")
     private val rxNo = Regex("""^(?:no|cancela|cancelar|mejor no|deja)\b""")
 
-    private val rxAyuda = Regex("""^(?:que puedes hacer|que sabes hacer|ayuda|comandos|que comandos (?:tienes|hay))$""")
+    private val rxAyuda = Regex(
+        """^(?:(?:muy bien|bueno|bien|ok|dale|a ver|entonces)[,\s]+)*(?:(?:explicame|dime|decime|cuentame|contame|y)\s+)?""" +
+            """(?:que|en que) (?:puedes|sabes|podes) (?:hacer|ayudarme)(?: ahora| aqui| en este modo| en este momento| con este modelo)?$|""" +
+            """^(?:ayuda|comandos|que comandos (?:tienes|hay))$"""
+    )
+    private val rxQuienEres = Regex("""^(?:(?:y |bueno |a ver )?(?:quien|que) eres|como te llamas|presentate)$""")
+    private val rxMultiEstado = Regex("""^(?:(?:estado|como esta|esta activo|esta activado) )?(?:del |de |el )?(?:modo )?(?:multimodelo|multi modelo)(?: activo| activado| esta activo)?$""")
 
     private val rxNueva = Regex("""^(?:nueva conversacion|empecemos de nuevo|empezar de nuevo|reinicia la conversacion|olvida la conversacion|borra la conversacion|olvidemos la conversacion)$""")
 
@@ -59,7 +65,10 @@ object Commands {
     private val rxContexto = Regex("""^(?:usa |pon |ajusta )?(?:el )?contexto(?: a| en| de)? (\d{4,6}|automatico|auto)$|^(?:cuanto|que) contexto (?:usas|tienes)$""")
     private val rxLote = Regex("""^(?:usa |pon |ajusta )?lote(?: de lectura)?(?: a| en)? (\d{3,4}|auto)$""")
     private val rxFlash = Regex("""^(?:usa |pon |ajusta )?flash(?: attention)?(?: a| en)? (on|off|auto|si|no|activado|desactivado)$""")
-    private val rxHilosPregunta = Regex("""^(?:cuantos hilos usas|que hilos usas|hilos actuales|cuantos hilos)$""")
+    private val rxHilosPregunta = Regex(
+        """^(?:(?:y |dime |decime |a ver )?(?:cuantos|que) hilos (?:usas|estas usando|tienes|tenes)""" +
+            """(?: ahora| actualmente| ahora mismo| en este momento| en este modo)?|hilos actuales|cuantos hilos)$"""
+    )
 
     private val rxVozCambiar = Regex("""^(?:cambia|cambiar|cambiame)(?: de)?(?: la)? voz$""")
     private val rxVozNumero = Regex("""^(?:usa |pon )?(?:la )?voz (?:numero )?(\d{1,2})$""")
@@ -200,6 +209,7 @@ object Commands {
             ?: modos(ctx, f)
             ?: tareas(ctx, orig, f)
             ?: memoria(ctx, orig, f)
+            ?: Calculo.resolver(f)?.let { Reply(it) }
             ?: horaFecha(f)
             ?: bateria(ctx, f)
             ?: linterna(ctx, f)
@@ -217,9 +227,13 @@ object Commands {
     // ---------- Ayuda ----------
 
     private fun ayuda(f: String): Reply? {
+        if (rxQuienEres.matches(f)) {
+            return Reply("Soy J.A.R.V.I.S., su asistente personal. Funciono en su teléfono y busco en internet solo cuando hace falta.")
+        }
         if (!rxAyuda.matches(f)) return null
         return Reply(
-            "Puedo abrir apps, llamar a tus contactos, poner alarmas y temporizadores, " +
+            "Puedo conversar, redactar textos como ensayos o resúmenes, explicar y calcular. " +
+                "Puedo abrir apps, llamar a tus contactos, poner alarmas y temporizadores, " +
                 "controlar el volumen, la música y la linterna, decirte la hora, la fecha y la batería, " +
                 "buscar en internet, llevarte a un lugar y recordar cosas que me pidas."
         )
@@ -530,6 +544,17 @@ object Commands {
             Ajustes.fijarContextoManual(ctx, n)
             return Reply(if (n == 0) "Contexto automático. Se aplica al reiniciar el motor de la IA (cierra y abre la app)."
                 else "Contexto fijado en $n tokens. Se aplica al reiniciar el motor de la IA (cierra y abre la app).")
+        }
+        if (rxMultiEstado.matches(f)) {
+            val on = Motores.activo(ctx)
+            val ch = Motores.instalado(ctx, Motores.Rol.CHARLA)
+            val bu = Motores.instalado(ctx, Motores.Rol.BUSQUEDA)
+            return Reply(
+                if (!on) "El modo multimodelo está desactivado. Diga «activa multimodelo» para encenderlo."
+                else "El modo multimodelo está activado. Modelo de charla: ${if (ch) "instalado" else "falta descargarlo"}. " +
+                    "Modelo de búsqueda: ${if (bu) "instalado" else "falta descargarlo"}." +
+                    (if (ch && bu) "" else " Diga «activa multimodelo» para descargar lo que falta.")
+            )
         }
         rxMulti.find(f)?.let { m ->
             val on = m.groupValues[1] in setOf("activa", "enciende", "prende")

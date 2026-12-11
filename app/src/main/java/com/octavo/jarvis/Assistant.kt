@@ -40,8 +40,12 @@ object Assistant {
     // Prompt corto a propósito: en el teléfono leer el prompt cuesta segundos, y las respuestas cortas se generan antes.
     private const val SISTEMA = "Eres J.A.R.V.I.S., el asistente personal del usuario. " +
         "Hablas español natural, cortés y preciso, con un toque de ingenio seco; a veces llamas «señor» al usuario. " +
-        "Respondes en 1 a 3 frases, salvo que pidan más detalle; sin listas ni signos raros, porque se leen en voz alta. " +
-        "Si no sabes algo, lo dices."
+        "Para conversar respondes en 1 a 3 frases. Cuando te piden HACER algo (un ensayo, un texto, un resumen, una lista, una explicación, un cálculo), " +
+        "lo haces de inmediato y completo, con la extensión que pide la tarea (un ensayo lleva introducción, desarrollo y conclusión), " +
+        "sin pedir confirmación, sin ofrecer opciones y sin elogiar la petición; solo preguntas si falta un dato imprescindible. " +
+        "Entiende la intención aunque el mensaje venga corto, con errores o mal transcrito por voz («yarbis» es Jarvis): " +
+        "si es la continuación o el reclamo de algo que se estaba haciendo («con la teoría», «dónde está»), hazlo ahora. " +
+        "Escribe texto limpio, sin asteriscos ni almohadillas, porque se lee en voz alta. Si no sabes algo, lo dices."
     // El historial crece hasta HIST_MAX mensajes y entonces se recorta de golpe a ~HIST_KEEP. Así el inicio
     // del prompt no cambia en cada turno y llama-server reutiliza su caché en lugar de reprocesar todo.
     // Nunca queda con menos contexto que antes (7-8 mensajes). Los topes por caracteres (~3,5 por token)
@@ -79,6 +83,7 @@ object Assistant {
     @Volatile private var generando = false
 
     private val history = mutableListOf<Pair<String, String>>()
+    @Volatile private var ultimoCentral = false   // la última respuesta la dio el central (una tarea en curso): los mensajes cortos siguen con él
     @Volatile private var genId = 0       // subirlo aborta la respuesta en curso
     private var pending: String? = null   // dictado que llegó mientras se cancelaba la respuesta anterior
     private val lock = Any()
@@ -301,7 +306,7 @@ object Assistant {
 
     /** Lo que sí cambia en cada pregunta (memoria del usuario): va al final, en el último mensaje, no al inicio. */
     private fun memoriaDinamica(): String =
-        Memory.bloqueParaPrompt(app, history.lastOrNull { it.first == "user" }?.second.orEmpty())
+        Charla.memoriaLimpia(Memory.bloqueParaPrompt(app, history.lastOrNull { it.first == "user" }?.second.orEmpty()))
 
     private fun ask(text: String) {
         // 1) Comandos del celular y memoria: sin gastar IA ni batería
@@ -373,6 +378,7 @@ object Assistant {
             var tPrimero = 0L        // llegó la primera palabra
             var tokens = 0
             var fuentesWeb: List<String> = emptyList()
+            var porCharla = false
             try {
                 // Si el motor se apagó por inactividad, aquí se vuelve a encender
                 if (!EngineManager.asegurar(app) { estado(it) }) throw Exception("el motor no arrancó")
@@ -399,7 +405,7 @@ object Assistant {
                 // Rápido por defecto; razona solo cuando la pregunta lo pide (cálculo, lógica, "por qué", "compara"...)
                 // Multimodelo: la charla corriente la lleva el especialista de charla; el central coordina y es el respaldo
                 var atendido = false
-                if (nivel == 0 && web == null && multi && Orquestador.esCharla(text) &&
+                if (nivel == 0 && web == null && multi && Orquestador.esCharla(text, ultimoCentral) &&
                     Motores.asegurar(app, Motores.Rol.CHARLA) { estado(it) }) {
                     estado("Respondiendo…")
                     val msgsCharla = listOf("system" to (Orquestador.SISTEMA_CHARLA + " Hoy es ${Parsers.fechaHoy()}.")) +
@@ -407,6 +413,7 @@ object Assistant {
                     try {
                         Chat.streamEn(Motores.Rol.CHARLA, msgsCharla, alToken)
                         atendido = true
+                        porCharla = true
                     } catch (e: Cancelado) {
                         throw e
                     } catch (e: Exception) {
@@ -424,21 +431,50 @@ object Assistant {
                         Chat.stream(msgs, alToken)
                     }
                 }
+                // Control de calidad: si contestó una tontería, repitió algo viejo o solo preguntó «¿quieres que lo haga?»,
+                // el central lo repite UNA vez con la orden directa (solo si el texto aún no se mostró).
+                if (!vozEnVivo && miGen == genId) {
+                    val previas = history.dropLast(1).filter { it.first == "assistant" }.map { it.second }
+                    if (Charla.necesitaReintento(text, Charla.limpiar(reply.toString()), previas)) {
+                        reply.setLength(0)
+                        tokens = 0
+                        estado("Reformulando…")
+                        val ultimo = msgs.last()
+                        val msgs2 = msgs.dropLast(1) + (ultimo.first to ultimo.second + Charla.ORDEN_DIRECTA)
+                        porCharla = false
+                        if (Razonar.necesita(text)) Chat.streamRazonar(msgs2, { if (miGen == genId) estado("Pensando…") }, alToken)
+                        else Chat.stream(msgs2, alToken)
+                    }
+                }
             } catch (e: Cancelado) {
                 cancelado = true
             } catch (e: Exception) {
                 emitir("\n[error: ${e.message}]")
             }
-            if (reply.isNotEmpty()) {
-                history.add("assistant" to reply.toString())
+            var textoFinal = if (vozEnVivo) reply.toString() else Charla.limpiar(reply.toString())
+            var basura = false
+            if (reply.isNotEmpty() && !cancelado) {
+                val previas = history.dropLast(1).filter { it.first == "assistant" }.map { it.second }
+                if (Charla.esBasura(textoFinal, text, previas)) {
+                    basura = true
+                    textoFinal = Charla.DISCULPA
+                }
+            }
+            if (basura) {
+                // Una respuesta sin sentido NO se guarda: los modelos chicos repiten lo que ven en su propio historial
+                if (history.isNotEmpty() && history.last().first == "user") history.removeAt(history.lastIndex)
+                guardarContexto()
+            } else if (reply.isNotEmpty()) {
+                history.add("assistant" to textoFinal)
+                ultimoCentral = !porCharla
                 guardarContexto()
             } else if (cancelado && history.isNotEmpty()) {
                 history.removeAt(history.lastIndex)  // no dejar un "user" suelto
             }
-            if (!vozEnVivo && reply.isNotEmpty()) {
+            if (!vozEnVivo && (reply.isNotEmpty() || basura)) {
                 // Modo por defecto: primero se muestra la respuesta completa y recién entonces empieza la voz (de corrido)
-                emitirYa("Jarvis: " + reply.toString().trim() + (if (cancelado) " […]" else "") + pieFuentes(fuentesWeb, cancelado) + "\n")
-                if (!cancelado) voiceOut.feed(ticket, reply.toString())
+                emitirYa("Jarvis: " + textoFinal.trim() + (if (cancelado) " […]" else "") + pieFuentes(fuentesWeb, cancelado) + "\n")
+                if (!cancelado) voiceOut.feed(ticket, textoFinal)
             }
             voiceOut.endReply(ticket)                       // habla lo que quede (si no se cortó)
             if (vozEnVivo) { emitir(pieFuentes(fuentesWeb, cancelado)); emitir("\n") }
@@ -482,9 +518,14 @@ object Assistant {
             }
             while (history.isNotEmpty() && history[0].first != "user") history.removeAt(0)
             if (history.isNotEmpty() && history.last().first == "user") history.removeAt(history.lastIndex)
+            if (Charla.depurar(history)) guardarContexto()     // quita respuestas sin sentido guardadas por versiones anteriores
         } catch (e: Exception) {
             history.clear()
         }
+        // La memoria también pudo contaminarse con frases repetidas: se borran esas líneas
+        try {
+            for (m in Memory.todos(app)) if (Charla.memoriaLimpia(m).isEmpty()) Memory.borrar(app, m)
+        } catch (_: Exception) {}
     }
 
     /** "Nueva conversación": olvida el contexto reciente (no toca lo que pediste recordar). */

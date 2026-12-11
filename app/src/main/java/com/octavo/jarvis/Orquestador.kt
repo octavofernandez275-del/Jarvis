@@ -12,30 +12,42 @@ import org.json.JSONObject
  * Si un especialista no está disponible, contesta el central.
  */
 object Orquestador {
+    // Todo lo que sea PEDIR algo (hacer, escribir, explicar, saber un dato) lo atiende el central. La charla es solo charla.
     private val rxCentral = Regex(
-        """\b(explica|explicame|explicar|por que|porque|como funciona|compara|diferencia|analiza|resume|resumen|traduce|""" +
-            """redacta|escribe|programa|codigo|calcula|paso a paso|define|definicion|que es|que son|ensename|detalla|""" +
-            """ventajas|desventajas|tarea|presentacion|documento|proyecto|plan de)\b"""
+        """\b(haz|hazme|hacer|crea|creame|genera|generame|dame|armame|arma|prepara|preparame|elabora|inventa|cuenta|cuentame|""" +
+            """ensayo|resumen|resume|resumeme|cuento|poema|cancion|carta|correo|informe|articulo|lista|ejemplo|ejemplos|idea|ideas|""" +
+            """explica|explicame|explicar|por que|porque|como funciona|como se|como hago|como puedo|compara|diferencia|analiza|""" +
+            """traduce|redacta|redactame|escribe|escribeme|programa|codigo|calcula|resuelve|paso a paso|define|definicion|""" +
+            """que es|que son|quien fue|quien es|quienes|cual es|cuales son|cuanto|cuantos|cuantas|cuando|donde|ensename|detalla|""" +
+            """ventajas|desventajas|tarea|presentacion|documento|proyecto|plan|sobre|significa|historia|recomienda|recomiendame|""" +
+            """consejo|consejos|corrige|mejora|reescribe|completa|continua|sigue|termina)\b"""
     )
 
-    /** Conversación corriente: mensajes cortos que no piden explicar, calcular, redactar ni razonar. */
-    fun esCharla(texto: String): Boolean {
+    /**
+     * Conversación corriente: mensajes cortos que no piden hacer, explicar ni saber nada.
+     * Si la respuesta anterior la dio el central (una tarea en curso), un mensaje corto («con la teoría», «sí», «dónde está»)
+     * es la continuación de esa tarea y se queda en el central.
+     */
+    fun esCharla(texto: String, seguimientoCentral: Boolean = false): Boolean {
         val f = Parsers.fold(texto.trim())
-        if (f.length > 180) return false
+        val palabras = f.split(Regex("\\s+")).size
+        if (f.length > 110 || palabras > 14) return false
+        if (seguimientoCentral && palabras <= 9) return false
         if (Razonar.necesita(f)) return false
         return !rxCentral.containsMatchIn(f)
     }
 
     const val SISTEMA_CHARLA = "Eres J.A.R.V.I.S., el asistente personal del usuario, y ahora solo conversas. " +
         "Hablas español natural, cálido y breve (1 a 3 frases), con un toque de ingenio seco; a veces llamas «señor» al usuario. " +
-        "No inventes datos ni cifras: si no sabes algo, dilo y ofrece buscarlo. No menciones enlaces ni fuentes."
+        "Responde directamente a lo que dijo, sin elogiar la pregunta y sin terminar siempre con una pregunta. " +
+        "No inventes datos ni cifras: si no sabes algo, dilo. No menciones enlaces ni fuentes."
 
     /** Dos intercambios de ejemplo (van como turnos reales del chat) para fijar el tono en un modelo chico. */
     val EJEMPLOS_CHARLA: List<Pair<String, String>> = listOf(
         "user" to "¿Cómo andas?",
-        "assistant" to "Todo en orden, señor. ¿En qué le echo una mano?",
+        "assistant" to "Todo en orden, señor. Aquí, listo para lo que necesite.",
         "user" to "Estoy cansado hoy.",
-        "assistant" to "Entonces conviene bajar el ritmo un rato. ¿Quiere que deje anotado lo pendiente para mañana?"
+        "assistant" to "Entonces conviene bajar el ritmo un rato. Lo importante puede esperar a mañana."
     )
 
     private const val SISTEMA_BUSQUEDA = "Decides si una pregunta necesita datos de internet. Respondes solo con JSON: " +
