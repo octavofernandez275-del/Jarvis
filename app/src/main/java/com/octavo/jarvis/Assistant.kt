@@ -89,6 +89,15 @@ object Assistant {
     @Volatile private var ultimoCentral = false   // la última respuesta la dio el central (una tarea en curso): los mensajes cortos siguen con él
     @Volatile private var ultimoCentralHasta = 0L  // ...pero solo durante unos minutos
     @Volatile private var pendienteTarea: String? = null   // «hazme un ensayo» sin tema: se pregunta el tema y se completa con la respuesta
+    @Volatile private var webHasta = 0L            // la última respuesta usó internet: un seguimiento corto («¿y en Brasil?») también busca
+    @Volatile private var ultimaActividad = 0L     // última vez que le escribiste o hablaste (para la iniciativa)
+    // Cada minuto mira si Jarvis tiene algo que decir por su cuenta (avances, un tema, pendientes). Ver Companero.
+    private val relojCompanero = object : Runnable {
+        override fun run() {
+            try { companeroTic() } catch (_: Exception) {}
+            main.postDelayed(this, 60_000)
+        }
+    }
     private fun siguiendoCentral() = ultimoCentral && SystemClock.elapsedRealtime() < ultimoCentralHasta
     @Volatile private var genId = 0       // subirlo aborta la respuesta en curso
     private var pending: String? = null   // dictado que llegó mientras se cancelaba la respuesta anterior
@@ -111,6 +120,8 @@ object Assistant {
         Termico.iniciar(app)
         EngineManager.iniciar(app)
         JarvisService.crearCanales(app)
+        ultimaActividad = SystemClock.elapsedRealtime()
+        main.postDelayed(relojCompanero, 60_000)
 
         voiceOut = VoiceOutput(app)
         voiceOut.onProblem = { msg -> toast(msg) }
@@ -207,6 +218,26 @@ object Assistant {
             } catch (_: Exception) {
             }
         }.start()
+    }
+
+    /** Cada minuto: si hay algo que decir por iniciativa propia (con la app abierta y sin que estés hablando), lo dice. */
+    private fun companeroTic() {
+        if (!iniciado || !listo || !modeloListo || !visible || ocupado || generando || HandsFree.activo) return
+        val texto = Companero.tic(app, SystemClock.elapsedRealtime() - ultimaActividad) ?: return
+        proactivo(texto)
+    }
+
+    /**
+     * La iniciativa entra al historial como un intercambio normal, para que tu respuesta («sí», «no estoy de acuerdo»)
+     * tenga contexto y los turnos sigan alternando usuario/asistente.
+     */
+    private fun proactivo(texto: String) {
+        if (ocupado || (history.isNotEmpty() && history.last().first == "user")) return
+        history.add("user" to "(Jarvis toma la iniciativa)")
+        history.add("assistant" to texto)
+        recortarHistorial()
+        guardarContexto()
+        emitirYa("\nJarvis: $texto\n")
     }
 
     /** Modo multimodelo: descarga (si faltan) los modelos de charla y búsqueda y deja todo listo. */
@@ -308,13 +339,14 @@ object Assistant {
     // ---------- Pregunta: primero comandos, luego el modelo ----------
 
     /** Prompt del sistema ESTABLE (base + fecha): nunca cambia entre preguntas, así la caché de llama-server lo reutiliza. */
-    private fun systemPrompt(): String = SISTEMA + " Hoy es ${Parsers.fechaHoy()}."
+    private fun systemPrompt(): String = SISTEMA + " " + Companero.PERSONA + " Hoy es ${Parsers.fechaHoy()}." + Companero.sufijoSistema()
 
     /** Lo que sí cambia en cada pregunta (memoria del usuario): va al final, en el último mensaje, no al inicio. */
     private fun memoriaDinamica(): String =
         Charla.memoriaLimpia(Memory.bloqueParaPrompt(app, history.lastOrNull { it.first == "user" }?.second.orEmpty()))
 
     private fun ask(entrada: String) {
+        ultimaActividad = SystemClock.elapsedRealtime()
         // 1) Comandos del celular y memoria: sin gastar IA ni batería
         val local = Commands.run(app, entrada)
         if (local != null) {
@@ -380,17 +412,23 @@ object Assistant {
         val consultaWeb = if (text.trim().split(Regex("\\s+")).size < 5 && previo != null) "$previo $text" else text
         // Internet solo cuando hace falta: actualidad -> siempre; datos dudosos -> con multimodelo decide el especialista de
         // búsqueda (sin él se busca, como antes); charla, tareas y preguntas sobre Jarvis se contestan en local.
-        val nivel = if (Ajustes.busquedaEnChat(app) && !Planteo.esAlgebraico(text)) Web.nivelBusqueda(text) else 0
+        val nivelBase = if (Ajustes.busquedaEnChat(app) && !Planteo.esAlgebraico(text)) Web.nivelBusqueda(text) else 0
+        // Seguimiento de una búsqueda reciente («¿y en Brasil?»): también busca, con la consulta unida a la pregunta anterior
+        val nivel = if (nivelBase == 0 && Ajustes.busquedaEnChat(app) && SystemClock.elapsedRealtime() < webHasta && Web.esSeguimiento(text)) 2 else nivelBase
         val multi = Motores.activo(app)
         val consultarEspecialista = nivel == 1 && multi
         val buscarWeb = nivel == 2 || (nivel == 1 && !multi)
         val webListo = arrayOfNulls<Pair<String, List<String>>>(1)
+        val falloWeb = booleanArrayOf(false)         // se quiso buscar y no hubo manera: el modelo debe decirlo, no inventar
         val hiloWeb = if (buscarWeb || consultarEspecialista) Thread {
             Hilos.maxima()
             try {
                 val consulta = if (consultarEspecialista) Orquestador.consultaBusqueda(app, text) { estado(it) } else consultaWeb
-                if (consulta != null) webListo[0] = Web.contextoEnVivo(consulta, 2200)
-            } catch (_: Exception) {}
+                if (consulta != null) {
+                    val r = Web.contextoEnVivo(consulta, 2200)
+                    if (r.first.isNotEmpty()) webListo[0] = r else falloWeb[0] = true
+                }
+            } catch (_: Exception) { falloWeb[0] = true }
         }.also { it.isDaemon = true; it.start() } else null
         generando = true
         Agente.cederMotor = true                    // si una tarea está usando el motor, lo suelta para atenderte
@@ -414,6 +452,7 @@ object Assistant {
                 estado("Respondiendo…")
                 val web = webListo[0]
                 fuentesWeb = web?.second.orEmpty()
+                if (web != null) webHasta = SystemClock.elapsedRealtime() + 180_000
                 // Prefijo estable (sistema + historial) para reutilizar la caché; lo variable (memoria, web) va pegado al último mensaje.
                 // Texto con tema propio (ensayo, cuento, carta…): solo ese mensaje, sin historial ni memoria que se cuelen en el texto
                 val aislado = Charla.esTextoAutonomo(text)
@@ -434,7 +473,8 @@ object Assistant {
                     if (sol != null) notaPlanteo = Planteo.nota(sol)
                 }
                 val extra = (if (aislado) "" else memoriaDinamica().let { if (it.isEmpty()) "" else "\n\n[Datos del usuario]\n$it" }) +
-                    (if (!problema) "" else if (notaPlanteo.isNotEmpty()) notaPlanteo else Logica.GUIA) + (web?.first ?: "")
+                    (if (!problema) "" else if (notaPlanteo.isNotEmpty()) notaPlanteo else Logica.GUIA) + (web?.first ?: "") +
+                    (if (falloWeb[0]) "\n\n(No pude consultar internet ahora: contesta solo con lo que sabes y di claramente que no pudiste verificar datos actuales.)" else "")
                 val base = if (aislado) history.takeLast(1) else if (problema) Logica.recortar(history) else history
                 val hist = if (extra.isEmpty() || base.isEmpty() || base.last().first != "user") base
                     else base.dropLast(1) + (base.last().first to base.last().second + extra)
@@ -456,7 +496,7 @@ object Assistant {
                 // Rápido por defecto; razona solo cuando la pregunta lo pide (cálculo, lógica, "por qué", "compara"...)
                 // Multimodelo: la charla corriente la lleva el especialista de charla; el central coordina y es el respaldo
                 var atendido = false
-                if (nivel == 0 && web == null && multi && Orquestador.esCharla(text, siguiendoCentral()) &&
+                if (nivel == 0 && web == null && multi && !Companero.pideCriterio(text) && Orquestador.esCharla(text, siguiendoCentral()) &&
                     Motores.asegurar(app, Motores.Rol.CHARLA) { estado(it) }) {
                     estado("Respondiendo…")
                     val msgsCharla = listOf("system" to (Orquestador.SISTEMA_CHARLA + " Hoy es ${Parsers.fechaHoy()}.")) +
@@ -508,7 +548,7 @@ object Assistant {
             } catch (e: Exception) {
                 emitir("\n[error: ${e.message}]")
             }
-            var textoFinal = if (vozEnVivo) reply.toString() else Verificar.corregirTexto(Charla.limpiar(reply.toString()))
+            var textoFinal = if (vozEnVivo) reply.toString() else Compresor.burbuja(Verificar.corregirTexto(Charla.limpiar(reply.toString())))
             var basura = false
             if (reply.isNotEmpty() && !cancelado) {
                 val previas = Charla.respuestasPrevias(history.dropLast(1), text)

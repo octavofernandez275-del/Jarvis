@@ -88,6 +88,12 @@ object Commands {
     private val rxTareaHacer = Regex("""^(?:haz|hace|ejecuta|ejecutar|realiza|hazme)(?: la)? tarea (?:numero )?(\d{1,2})$""")
     private val rxTareaSugerir = Regex("""^(?:sugiere|sugiereme|sugerime)(?: me)?(?: algunas)? tareas(?: utiles)?$""")
     private val rxPiloto = Regex("""^(activa|enciende|prende|desactiva|apaga) (?:el )?piloto automatico$""")
+    private val rxDebate = Regex("""^(?:debatamos|debate|discutamos|discute|debatimos) (?:conmigo )?(?:sobre|de|acerca de) (.+)$""")
+    private val rxContraria = Regex("""^(?:llevame la contraria|llevame la contra|ponte critico|se critico|modo debate|modo critico|discute conmigo|debate conmigo)$""")
+    private val rxFinDebate = Regex("""^(?:terminemos el debate|termina el debate|fin del debate|basta de debate|deja de llevarme la contraria|sin debate)$""")
+    private val rxCompanero = Regex("""^(activa|enciende|prende|desactiva|apaga) (?:el |la )?(?:modo )?(?:compa(?:ñ|n)ero|iniciativa|conversacion espontanea|proactividad)$""")
+    private val rxTema = Regex("""^(?:propon(?:me)? (?:un )?tema|de que hablamos|dime algo interesante|sorprendeme|cuentame algo interesante|inicia una conversacion)$""")
+    private val rxAvances = Regex("""^(?:como vamos|avances|que avanzaste|que has hecho|en que vas|dime los avances|informe de avances|muestrame los avances|que tal vas)$""")
     private val rxMulti = Regex("""^(activa|enciende|prende|desactiva|apaga) (?:el )?(?:modo )?(?:multimodelo|multi modelo|varios modelos|modelos multiples)$""")
     private val rxBusquedaChat = Regex("""^(activa|enciende|prende|desactiva|apaga) (?:la )?busqueda (?:en|por|de) (?:internet|la web|linea|red)$""")
     private val rxCuriosidad = Regex("""^(activa|enciende|prende|desactiva|apaga) (?:la )?curiosidad$""")
@@ -557,6 +563,27 @@ object Commands {
                     (if (ch && bu) "" else " Diga «activa multimodelo» para descargar lo que falta.")
             )
         }
+        rxDebate.find(f)?.let { m ->
+            val tema = m.groupValues[1].trim()
+            Companero.iniciarDebate(tema)
+            return Reply("Debatamos sobre «$tema». Dígame su postura y yo defiendo la contraria; no voy a darle la razón por cortesía.")
+        }
+        if (rxContraria.matches(f)) {
+            Companero.iniciarDebate("")
+            return Reply("Hecho, señor: desde ahora le llevo la contraria con argumentos, hasta que diga «terminemos el debate».")
+        }
+        if (rxFinDebate.matches(f)) {
+            Companero.terminarDebate()
+            return Reply("Debate terminado. Y para que conste, discutí con cariño.")
+        }
+        rxCompanero.find(f)?.let { m ->
+            val on = m.groupValues[1] in setOf("activa", "enciende", "prende")
+            Companero.fijarActivo(ctx, on)
+            return Reply(if (on) "Iniciativa activada: de vez en cuando le propondré temas, le contaré avances y le discutiré lo que no me convenza. Si le molesto, dígame «desactiva la iniciativa»."
+                else "Iniciativa desactivada: hablo solo cuando usted me hable.")
+        }
+        if (rxTema.matches(f)) return Reply(Companero.propuesta(ctx))
+        if (rxAvances.matches(f)) return Reply(Companero.avances(ctx))
         rxMulti.find(f)?.let { m ->
             val on = m.groupValues[1] in setOf("activa", "enciende", "prende")
             Motores.activar(ctx, on)

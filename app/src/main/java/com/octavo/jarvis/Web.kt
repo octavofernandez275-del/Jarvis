@@ -214,22 +214,42 @@ object Web {
     fun esUrgente(q: String): Boolean = Regex("""\b(hoy|ayer|ultim[oa]s?|actual(es|idad)?|reciente|nuevo|nueva|202\d|precio|cotizaci[oó]n|noticias?|resultado|ahora|esta semana)\b""")
         .containsMatchIn(plegar(q))
 
-    private val rxNoWeb = Regex("""\b(escribe|redacta|traduce|cuentame|chiste|poema|cancion|inventa|recuerdame|recuerda que|resume|corrige|programa|codigo|calcula|como estas|como te llamas|quien eres|tu nombre|que hora|que dia es|puedes|sabes|eres|usas|haces|este modo|hilos|modelo|motor|bateria|opinas|piensas|recomiendas|ayudame|organiza|planifica|prioriza|ideas?|consejo|charlemos|conversemos|hablame|platica)\b""")
+    // Tareas y creatividad: NUNCA internet, aunque la frase parezca una pregunta
+    private val rxNoWebFuerte = Regex("""\b(escribe|redacta|traduce|cuentame|chiste|poema|cancion|inventa|recuerdame|recuerda que|resume|corrige|programa|codigo|calcula|como estas|como te llamas|quien eres|tu nombre|que hora|que dia es|ayudame|organiza|planifica|prioriza|ideas?|consejo|charlemos|conversemos|hablame|platica)\b""")
+    // Palabras de charla sobre Jarvis: bloquean la búsqueda solo si nadie pidió buscar de forma explícita («¿puedes buscar noticias…?» sí busca)
+    private val rxNoWebDebil = Regex("""\b(puedes|sabes|eres|usas|haces|este modo|hilos|modelo|motor|bateria|opinas|piensas|recomiendas)\b""")
+    private val rxExplicito = Regex("""\b(busca|buscame|buscar|investiga|investigame|averigua|googlea|en internet|en la web|online|en linea)\b""")
     private val rxSeguro = Regex("""\b(noticias?|ultimas noticias|cotizacion|precio del|precio de|dolar|euro|bitcoin|resultados? (?:de|del)|quien gano|cuando (?:es|juega|sale|se estrena)|estreno|ultima version|ultimos? (?:partidos?|resultados?)|pronostico|clima)\b""")
     private val rxDudoso = Regex("""\b(quien es|quien fue|quienes son|cuando (?:nacio|murio|fue|se fundo)|donde (?:queda|esta|nacio)|capital de|cuanto (?:mide|pesa|cuesta|vale|dura)|que significa|definicion de|historia de|existe|diferencia entre)\b""")
+    // Algo reciente + una pregunta de hechos («¿quién ganó ayer?», «¿cuánto cuesta ahora el…?»): dudoso
+    private val rxFresco = Regex("""\b(hoy|ayer|anoche|esta semana|este mes|este ano|2025|2026|actualmente|ultimo|ultima|ultimos|ultimas|nuevo|nueva|nuevos|nuevas|reciente|recientes)\b""")
+    private val rxPregunta = Regex("""\b(quien|quienes|que paso|que pasa|que pasara|cuando|cuanto|cuantos|donde|como va|como quedo|como salio|cual es|cuales son)\b""")
+    private val rxSeguimiento = Regex("""^(?:y|entonces|pero|y si|y en|y de|y con|y para|y cuando|y cuanto|y donde|y quien|y cual)\b""")
+    private val rxInterrogativo = Regex("""^(?:cuanto|cuantos|cuando|donde|quien|cual|cuales|como)\b""")
 
     /**
      * 0 = no buscar (charla, tareas, preguntas sobre Jarvis: se contestan en local);
      * 1 = dudoso (con el modo multimodelo decide el especialista de búsqueda; sin él, se busca);
-     * 2 = buscar seguro (actualidad: noticias, precios, resultados...).
+     * 2 = buscar seguro (actualidad o pedido explícito: noticias, precios, resultados, «busca…»).
      */
     fun nivelBusqueda(q: String): Int {
         val t = plegar(q).trim()
-        if (t.split(Regex("\\s+")).size < 3) return 0
-        if (rxNoWeb.containsMatchIn(t)) return 0
-        if (rxSeguro.containsMatchIn(t)) return 2
+        val n = t.split(Regex("\\s+")).size
+        val explicito = rxExplicito.containsMatchIn(t)
+        if (n < 2 || (n < 3 && !explicito)) return 0
+        if (rxNoWebFuerte.containsMatchIn(t)) return 0
+        if (explicito || rxSeguro.containsMatchIn(t)) return 2
+        if (rxNoWebDebil.containsMatchIn(t)) return 0
+        if (rxFresco.containsMatchIn(t) && rxPregunta.containsMatchIn(t)) return 1
         if (rxDudoso.containsMatchIn(t)) return 1
         return 0
+    }
+
+    /** Seguimiento corto de una pregunta anterior («¿y en Brasil?», «¿cuándo?»): si venía de una búsqueda, también busca. */
+    fun esSeguimiento(q: String): Boolean {
+        val t = plegar(q).trim()
+        val n = t.split(Regex("\\s+")).size
+        return n <= 8 && (rxSeguimiento.containsMatchIn(t) || (n <= 6 && rxInterrogativo.containsMatchIn(t)))
     }
 
     /** Compatibilidad: solo lo seguro. */
@@ -253,12 +273,12 @@ object Web {
         val sinTexto = setOf("pdf", "jpg", "jpeg", "png", "gif", "webp", "mp3", "mp4", "zip", "docx", "xlsx", "pptx")
         val res = buscarTodo(listOf(q), 5, 14).filter { calidadDominio(it.url) > -1.0 && extension(it.url) !in sinTexto }
         if (res.isEmpty()) return "" to emptyList()
-        val por = (maxCaracteres / 4).coerceAtLeast(800)
+        val por = (maxCaracteres / 4).coerceAtLeast(400)
         val partes = ArrayList<String>()
         val usados = ArrayList<Resultado>()
         for ((r, t) in leerVarias(res.take(7), Int.MAX_VALUE, 14)) {
             if (partes.size >= 4) break
-            val p = mejoresPasajes(t, listOf(q), por)
+            val p = Compresor.web(q, mejoresPasajes(t, listOf(q), por * 2), por)   // el doble de texto candidato, comprimido a lo útil
             if (partes.any { sonParecidos(it, p) }) continue
             partes.add(p); usados.add(r)
         }
