@@ -92,6 +92,44 @@ object Compresor {
         }
     }
 
+    /**
+     * Memoria que se le pega a CADA mensaje. Sin tope eran hasta 4500 caracteres (más de mil tokens) releídos en cada
+     * pregunta, y los temas de charlas viejas se colaban en conversaciones que no tenían nada que ver («y en Brasil» ->
+     * frenos y motores). Se queda con lo que comparte palabras con el mensaje y, si sobra lugar, con lo más nuevo.
+     */
+    fun memoria(bloque: String, mensaje: String, max: Int = 700): String {
+        if (bloque.isBlank()) return ""
+        val claves = raices(mensaje)
+        val corto = mensaje.trim().split(Regex("""\s+""")).size < 5
+        val salida = ArrayList<String>()
+        for (parte in bloque.split("\n\n")) {
+            if (parte.startsWith("De charlas anteriores")) {
+                // Solo los temas que comparten palabras con lo que se acaba de decir, y nunca en mensajes cortos
+                if (corto || claves.isEmpty()) continue
+                val temas = parte.substringAfter("(por si lo retoma): ").split(" | ")
+                val afines = temas.filter { t -> raices(t).any { it in claves } }.take(2)
+                if (afines.isNotEmpty()) salida.add("Charlas anteriores afines: " + afines.joinToString(" | ").take(250))
+            } else {
+                val lineas = parte.lines()
+                val cabecera = lineas.firstOrNull { !it.startsWith("- ") }.orEmpty()
+                val datos = lineas.filter { it.startsWith("- ") }
+                val orden = datos.indices.sortedWith(
+                    compareByDescending<Int> { i -> raices(datos[i]).count { it in claves } }.thenByDescending { it }
+                )
+                var usado = cabecera.length
+                val quedan = HashSet<Int>()
+                for (i in orden) {
+                    if (usado + datos[i].length + 1 > max) continue
+                    quedan.add(i)
+                    usado += datos[i].length + 1
+                }
+                if (quedan.isNotEmpty())
+                    salida.add(cabecera + "\n" + datos.indices.filter { it in quedan }.joinToString("\n") { datos[it] })
+            }
+        }
+        return salida.joinToString("\n\n")
+    }
+
     private val rxCierre = Regex(
         """(?i)^(?:espero que|no dudes en|si necesitas|si tienes (?:alguna|más|mas)|si quieres (?:que|saber)|""" +
             """¿?(?:hay|puedo)[^.?!]*algo m[aá]s|estoy aqu[ií] para|quedo (?:a tu|atento)|cualquier (?:otra )?(?:duda|cosa)|para cualquier)"""

@@ -343,7 +343,9 @@ object Assistant {
 
     /** Lo que sí cambia en cada pregunta (memoria del usuario): va al final, en el último mensaje, no al inicio. */
     private fun memoriaDinamica(): String =
-        Charla.memoriaLimpia(Memory.bloqueParaPrompt(app, history.lastOrNull { it.first == "user" }?.second.orEmpty()))
+        history.lastOrNull { it.first == "user" }?.second.orEmpty().let { msg ->
+            Compresor.memoria(Charla.memoriaLimpia(Memory.bloqueParaPrompt(app, msg)), msg)
+        }
 
     private fun ask(entrada: String) {
         ultimaActividad = SystemClock.elapsedRealtime()
@@ -389,6 +391,11 @@ object Assistant {
         // 2) Todo lo demás lo contesta el modelo
         if (!modeloListo) {                         // se está descargando o cambiando el modelo
             responderLocal(text, Reply("Estoy cargando el modelo, dame unos segundos."))
+            return
+        }
+        // «Y en Brasil» como primer mensaje: no hay nada que continuar. Se pregunta al instante en vez de dejar que el modelo invente.
+        if (Web.esContinuacion(text) && history.none { it.first == "user" && it.second != "(Jarvis toma la iniciativa)" }) {
+            responderLocal(text, Reply("No tengo de qué veníamos hablando, señor: ¿«$text» qué? Dígame el tema completo y lo busco o lo explico."))
             return
         }
         ocupado = true
@@ -657,7 +664,8 @@ object Assistant {
             (if (Ajustes.nucleosFijos(app)) " fijos" else "")
         val calor = if (Termico.nivel(app) >= Termico.TIBIO) " · " + Termico.descripcion(app) else ""
         val prio = if (Ajustes.prioridadMaxima(app)) " · prioridad máx" else ""
-        estado("Jarvis listo · primera palabra %.1f s · %.1f tok/s · hilos %s%s%s%s".format(esperaMs / 1000f, tps, hilos, prio, motor, calor))
+        val leyo = if (Chat.ultimoPromptN > 0) " · leyó ${Chat.ultimoPromptN} tok" + (if (Chat.ultimoCacheN > 0) " (+${Chat.ultimoCacheN} de caché)" else "") else ""
+        estado("Jarvis listo · primera palabra %.1f s%s · %.1f tok/s · hilos %s%s%s%s".format(esperaMs / 1000f, leyo, tps, hilos, prio, motor, calor))
     }
 
     /** Botón "repetir" de una burbuja: vuelve a decir ese texto en voz alta. */
