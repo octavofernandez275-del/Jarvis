@@ -245,6 +245,12 @@ object Web {
         return 0
     }
 
+    /** «¿Y en Brasil?», «pero entonces…»: continúa lo inmediatamente anterior (no es una pregunta nueva). */
+    fun esContinuacion(q: String): Boolean {
+        val t = plegar(q).trim()
+        return t.split(Regex("\\s+")).size <= 8 && rxSeguimiento.containsMatchIn(t)
+    }
+
     /** Seguimiento corto de una pregunta anterior («¿y en Brasil?», «¿cuándo?»): si venía de una búsqueda, también busca. */
     fun esSeguimiento(q: String): Boolean {
         val t = plegar(q).trim()

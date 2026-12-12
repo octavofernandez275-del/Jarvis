@@ -452,7 +452,6 @@ object Assistant {
                 estado("Respondiendo…")
                 val web = webListo[0]
                 fuentesWeb = web?.second.orEmpty()
-                if (web != null) webHasta = SystemClock.elapsedRealtime() + 180_000
                 // Prefijo estable (sistema + historial) para reutilizar la caché; lo variable (memoria, web) va pegado al último mensaje.
                 // Texto con tema propio (ensayo, cuento, carta…): solo ese mensaje, sin historial ni memoria que se cuelen en el texto
                 val aislado = Charla.esTextoAutonomo(text)
@@ -474,8 +473,9 @@ object Assistant {
                 }
                 val extra = (if (aislado) "" else memoriaDinamica().let { if (it.isEmpty()) "" else "\n\n[Datos del usuario]\n$it" }) +
                     (if (!problema) "" else if (notaPlanteo.isNotEmpty()) notaPlanteo else Logica.GUIA) + (web?.first ?: "") +
-                    (if (falloWeb[0]) "\n\n(No pude consultar internet ahora: contesta solo con lo que sabes y di claramente que no pudiste verificar datos actuales.)" else "")
-                val base = if (aislado) history.takeLast(1) else if (problema) Logica.recortar(history) else history
+                    (if (falloWeb[0]) "\n\n(No pude consultar internet ahora: contesta solo con lo que sabes y di claramente que no pudiste verificar datos actuales.)" else "") +
+                    (if (nivel == 0 && history.size >= 3 && Web.esContinuacion(text)) "\n\n(Es una pregunta corta que continúa lo inmediatamente anterior de la conversación: respóndela en ese contexto y no retomes textos ni tareas anteriores si no te lo piden.)" else "")
+                val base = Compresor.historia(if (aislado) history.takeLast(1) else if (problema) Logica.recortar(history) else history)
                 val hist = if (extra.isEmpty() || base.isEmpty() || base.last().first != "user") base
                     else base.dropLast(1) + (base.last().first to base.last().second + extra)
                 val msgs = listOf("system" to systemPrompt()) + hist
@@ -565,6 +565,7 @@ object Assistant {
                 history.add("assistant" to textoFinal)
                 ultimoCentral = !porCharla
                 ultimoCentralHasta = SystemClock.elapsedRealtime() + 180_000
+                if (fuentesWeb.isNotEmpty()) webHasta = SystemClock.elapsedRealtime() + 360_000   // «¿y en Brasil?» busca durante 6 min
                 guardarContexto()
             } else if (cancelado && history.isNotEmpty()) {
                 history.removeAt(history.lastIndex)  // no dejar un "user" suelto

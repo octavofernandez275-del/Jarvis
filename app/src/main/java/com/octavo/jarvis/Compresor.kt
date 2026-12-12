@@ -79,6 +79,19 @@ object Compresor {
         return salida.replace(Regex("""\s{2,}"""), " ").trim()
     }
 
+    /**
+     * Historial para el prompt: las respuestas largas que ya no son de los dos últimos mensajes (un ensayo de hace diez
+     * turnos) se acortan. Releerlas cuesta decenas de segundos y además el modelo las retoma sin que se lo pidas.
+     * La última respuesta se deja entera, para poder continuarla.
+     */
+    fun historia(h: List<Pair<String, String>>): List<Pair<String, String>> {
+        if (h.size <= 2) return h
+        return h.mapIndexed { i, (rol, txt) ->
+            if (i >= h.size - 2 || rol != "assistant" || txt.length <= 500) rol to txt
+            else rol to (txt.take(350).trimEnd() + " […]")
+        }
+    }
+
     private val rxCierre = Regex(
         """(?i)^(?:espero que|no dudes en|si necesitas|si tienes (?:alguna|más|mas)|si quieres (?:que|saber)|""" +
             """¿?(?:hay|puedo)[^.?!]*algo m[aá]s|estoy aqu[ií] para|quedo (?:a tu|atento)|cualquier (?:otra )?(?:duda|cosa)|para cualquier)"""
