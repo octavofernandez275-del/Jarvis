@@ -19,7 +19,7 @@ object Chat {
     private const val SIN_LIMITE = -1
     private const val MAX_TOKENS = SIN_LIMITE
     private const val MAX_LIGERO = 400       // tope de respuesta con el modelo ligero (los modelos muy chicos pueden entrar en bucle)
-    private const val MAX_RAZONANDO = 900    // tope de pensar + responder en modo razonar (en el teléfono cada token cuesta)
+    private const val MAX_RAZONANDO = 1400   // tope de pensar + responder en modo razonar (en el teléfono cada token cuesta)
 
     /** A qué servidor se le habla y con qué tope/estilo: el central (8001) o un especialista (8002 charla, 8003 búsqueda). */
     private class Perfil(val puerto: Int, val limite: Int, val chico: Boolean)

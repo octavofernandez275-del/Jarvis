@@ -40,8 +40,15 @@ object Assistant {
     // Prompt corto a propósito: en el teléfono leer el prompt cuesta segundos, y las respuestas cortas se generan antes.
     private const val SISTEMA = "Eres J.A.R.V.I.S., el asistente personal del usuario. " +
         "Hablas español natural, cortés y preciso, con un toque de ingenio seco; a veces llamas «señor» al usuario. " +
-        "Respondes en 1 a 3 frases, salvo que pidan más detalle; sin listas ni signos raros, porque se leen en voz alta. " +
-        "Si no sabes algo, lo dices."
+        "Para conversar respondes en 1 a 3 frases. Cuando te piden HACER algo (un ensayo, un texto, un resumen, una lista, una explicación, un cálculo), " +
+        "lo haces de inmediato y completo, con la extensión que pide la tarea (un ensayo lleva introducción, desarrollo y conclusión), " +
+        "sin pedir confirmación, sin ofrecer opciones y sin elogiar la petición; solo preguntas si falta un dato imprescindible. " +
+        "Entiende la intención aunque el mensaje venga corto, con errores o mal transcrito por voz («yarbis» es Jarvis): " +
+        "si es la continuación o el reclamo de algo que se estaba haciendo («con la teoría», «dónde está»), hazlo ahora. " +
+        "Cuando el pedido trae su propio tema, escribe solo sobre ese tema: no lo mezcles con lo hablado antes (la app, los modelos, los hilos) ni digas que el usuario mencionó cosas que no dijo. " +
+        "En ciencia, usa fórmulas y definiciones correctas y no afirmes lo que no sepas. " +
+        "Eres coherente: no te contradices con lo dicho antes, no inventas datos y distingues lo que sabes de lo que supones. " +
+        "Escribe texto limpio, sin asteriscos, almohadillas ni símbolos de fórmulas ($, \\), porque se lee en voz alta. Si no sabes algo, lo dices."
     // El historial crece hasta HIST_MAX mensajes y entonces se recorta de golpe a ~HIST_KEEP. Así el inicio
     // del prompt no cambia en cada turno y llama-server reutiliza su caché en lugar de reprocesar todo.
     // Nunca queda con menos contexto que antes (7-8 mensajes). Los topes por caracteres (~3,5 por token)
@@ -79,6 +86,10 @@ object Assistant {
     @Volatile private var generando = false
 
     private val history = mutableListOf<Pair<String, String>>()
+    @Volatile private var ultimoCentral = false   // la última respuesta la dio el central (una tarea en curso): los mensajes cortos siguen con él
+    @Volatile private var ultimoCentralHasta = 0L  // ...pero solo durante unos minutos
+    @Volatile private var pendienteTarea: String? = null   // «hazme un ensayo» sin tema: se pregunta el tema y se completa con la respuesta
+    private fun siguiendoCentral() = ultimoCentral && SystemClock.elapsedRealtime() < ultimoCentralHasta
     @Volatile private var genId = 0       // subirlo aborta la respuesta en curso
     private var pending: String? = null   // dictado que llegó mientras se cancelaba la respuesta anterior
     private val lock = Any()
@@ -301,26 +312,47 @@ object Assistant {
 
     /** Lo que sí cambia en cada pregunta (memoria del usuario): va al final, en el último mensaje, no al inicio. */
     private fun memoriaDinamica(): String =
-        Memory.bloqueParaPrompt(app, history.lastOrNull { it.first == "user" }?.second.orEmpty())
+        Charla.memoriaLimpia(Memory.bloqueParaPrompt(app, history.lastOrNull { it.first == "user" }?.second.orEmpty()))
 
-    private fun ask(text: String) {
+    private fun ask(entrada: String) {
         // 1) Comandos del celular y memoria: sin gastar IA ni batería
-        val local = Commands.run(app, text)
+        val local = Commands.run(app, entrada)
         if (local != null) {
+            pendienteTarea = null
             val permiso = local.permiso
             if (permiso == null) {
-                responderLocal(text, local)
+                responderLocal(entrada, local)
             } else {
                 val u = ui
                 if (u != null) {
-                    comandoPendiente = text
+                    comandoPendiente = entrada
                     u.pedirPermiso(permiso)
                 } else {
-                    responderLocal(text, Reply("Necesito el permiso de contactos. Abre Jarvis y pídemelo una vez."))
+                    responderLocal(entrada, Reply("Necesito el permiso de contactos. Abre Jarvis y pídemelo una vez."))
                 }
             }
             return
         }
+
+        // 1b) «Hazme un ensayo» sin tema: se pregunta el tema (en vez de inventarlo) y la siguiente respuesta lo completa
+        var texto = entrada
+        val pend = pendienteTarea
+        pendienteTarea = null
+        if (pend != null) {
+            val f = Parsers.fold(entrada.trim())
+            if (Regex("""^(?:no|nada|cancela|cancelar|olvidalo|mejor no|deja|dejalo)\b""").containsMatchIn(f)) {
+                responderLocal(entrada, Reply("De acuerdo, señor."))
+                return
+            }
+            if (f.split(Regex("\\s+")).size <= 12) texto = pend + " sobre " + entrada.trim()
+        }
+        val tipo = Charla.faltaTema(texto)
+        if (tipo != null) {
+            pendienteTarea = texto
+            responderLocal(texto, Reply("¿Sobre qué tema quiere el $tipo, señor?"))
+            return
+        }
+        val text = texto
 
         // 2) Todo lo demás lo contesta el modelo
         if (!modeloListo) {                         // se está descargando o cambiando el modelo
@@ -348,7 +380,7 @@ object Assistant {
         val consultaWeb = if (text.trim().split(Regex("\\s+")).size < 5 && previo != null) "$previo $text" else text
         // Internet solo cuando hace falta: actualidad -> siempre; datos dudosos -> con multimodelo decide el especialista de
         // búsqueda (sin él se busca, como antes); charla, tareas y preguntas sobre Jarvis se contestan en local.
-        val nivel = if (Ajustes.busquedaEnChat(app)) Web.nivelBusqueda(text) else 0
+        val nivel = if (Ajustes.busquedaEnChat(app) && !Planteo.esAlgebraico(text)) Web.nivelBusqueda(text) else 0
         val multi = Motores.activo(app)
         val consultarEspecialista = nivel == 1 && multi
         val buscarWeb = nivel == 2 || (nivel == 1 && !multi)
@@ -373,6 +405,7 @@ object Assistant {
             var tPrimero = 0L        // llegó la primera palabra
             var tokens = 0
             var fuentesWeb: List<String> = emptyList()
+            var porCharla = false
             try {
                 // Si el motor se apagó por inactividad, aquí se vuelve a encender
                 if (!EngineManager.asegurar(app) { estado(it) }) throw Exception("el motor no arrancó")
@@ -382,9 +415,29 @@ object Assistant {
                 val web = webListo[0]
                 fuentesWeb = web?.second.orEmpty()
                 // Prefijo estable (sistema + historial) para reutilizar la caché; lo variable (memoria, web) va pegado al último mensaje.
-                val extra = memoriaDinamica().let { if (it.isEmpty()) "" else "\n\n[Datos del usuario]\n$it" } + (web?.first ?: "")
-                val hist = if (extra.isEmpty() || history.isEmpty() || history.last().first != "user") history
-                    else history.dropLast(1) + (history.last().first to history.last().second + extra)
+                // Texto con tema propio (ensayo, cuento, carta…): solo ese mensaje, sin historial ni memoria que se cuelen en el texto
+                val aislado = Charla.esTextoAutonomo(text)
+                val problema = !aislado && Logica.esProblema(text)     // lógica o cuentas con enunciado: pasos cortos y comprobar
+                // Problema con incógnitas: el modelo solo plantea las ecuaciones (salida corta) y la calculadora las resuelve exacto
+                var notaPlanteo = ""
+                if (problema && Engine.modeloActual(app).id != "ligero" && Planteo.esAlgebraico(text)) {
+                    estado("Planteando…")
+                    val sol = try {
+                        Planteo.intentar(text) { m, sink ->
+                            Chat.stream(m, -1, 0.2) { t -> if (miGen != genId) throw Cancelado(); sink(t) }
+                        }
+                    } catch (e: Cancelado) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (sol != null) notaPlanteo = Planteo.nota(sol)
+                }
+                val extra = (if (aislado) "" else memoriaDinamica().let { if (it.isEmpty()) "" else "\n\n[Datos del usuario]\n$it" }) +
+                    (if (!problema) "" else if (notaPlanteo.isNotEmpty()) notaPlanteo else Logica.GUIA) + (web?.first ?: "")
+                val base = if (aislado) history.takeLast(1) else if (problema) Logica.recortar(history) else history
+                val hist = if (extra.isEmpty() || base.isEmpty() || base.last().first != "user") base
+                    else base.dropLast(1) + (base.last().first to base.last().second + extra)
                 val msgs = listOf("system" to systemPrompt()) + hist
                 val alToken: (String) -> Unit = { t ->
                     if (miGen != genId) throw Cancelado()   // el usuario interrumpió
@@ -396,10 +449,14 @@ object Assistant {
                         voiceOut.feed(ticket, t)
                     }
                 }
+                // En problemas el central responde con temperatura baja (más exacto y menos creativo)
+                val generarCentral: (List<Pair<String, String>>) -> Unit = { m ->
+                    if (problema) Chat.stream(m, -1, 0.2, alToken) else Chat.stream(m, alToken)
+                }
                 // Rápido por defecto; razona solo cuando la pregunta lo pide (cálculo, lógica, "por qué", "compara"...)
                 // Multimodelo: la charla corriente la lleva el especialista de charla; el central coordina y es el respaldo
                 var atendido = false
-                if (nivel == 0 && web == null && multi && Orquestador.esCharla(text) &&
+                if (nivel == 0 && web == null && multi && Orquestador.esCharla(text, siguiendoCentral()) &&
                     Motores.asegurar(app, Motores.Rol.CHARLA) { estado(it) }) {
                     estado("Respondiendo…")
                     val msgsCharla = listOf("system" to (Orquestador.SISTEMA_CHARLA + " Hoy es ${Parsers.fechaHoy()}.")) +
@@ -407,6 +464,7 @@ object Assistant {
                     try {
                         Chat.streamEn(Motores.Rol.CHARLA, msgsCharla, alToken)
                         atendido = true
+                        porCharla = true
                     } catch (e: Cancelado) {
                         throw e
                     } catch (e: Exception) {
@@ -421,7 +479,28 @@ object Assistant {
                     } else if (Razonar.necesita(text)) {
                         Chat.streamRazonar(msgs, { if (miGen == genId) estado("Pensando…") }, alToken)
                     } else {
-                        Chat.stream(msgs, alToken)
+                        generarCentral(msgs)
+                    }
+                }
+                // Control de calidad: si contestó una tontería, repitió algo viejo o solo preguntó «¿quieres que lo haga?»,
+                // el central lo repite UNA vez con la orden directa (solo si el texto aún no se mostró).
+                if (!vozEnVivo && miGen == genId) {
+                    val previas = Charla.respuestasPrevias(history.dropLast(1), text)
+                    val limpioIntento = Charla.limpiar(reply.toString())
+                    val fallos = Verificar.errores(limpioIntento)       // cuentas mal hechas por el modelo
+                    val reintentar = Charla.necesitaReintento(text, limpioIntento, previas)
+                    if (reintentar || fallos.isNotEmpty()) {
+                        reply.setLength(0)
+                        tokens = 0
+                        estado("Reformulando…")
+                        val ultimo = msgs.last()
+                        val nota = if (fallos.isEmpty()) "" else
+                            "\n\n(Atención: tus cuentas tenían errores. Lo correcto es: ${fallos.joinToString("; ")}. " +
+                                "Resuelve de nuevo con esos valores y termina con «Respuesta:».)"
+                        val msgs2 = msgs.dropLast(1) + (ultimo.first to ultimo.second + (if (reintentar) Charla.ORDEN_DIRECTA else "") + nota)
+                        porCharla = false
+                        if (Razonar.necesita(text)) Chat.streamRazonar(msgs2, { if (miGen == genId) estado("Pensando…") }, alToken)
+                        else generarCentral(msgs2)
                     }
                 }
             } catch (e: Cancelado) {
@@ -429,16 +508,31 @@ object Assistant {
             } catch (e: Exception) {
                 emitir("\n[error: ${e.message}]")
             }
-            if (reply.isNotEmpty()) {
-                history.add("assistant" to reply.toString())
+            var textoFinal = if (vozEnVivo) reply.toString() else Verificar.corregirTexto(Charla.limpiar(reply.toString()))
+            var basura = false
+            if (reply.isNotEmpty() && !cancelado) {
+                val previas = Charla.respuestasPrevias(history.dropLast(1), text)
+                if (Charla.esBasura(textoFinal, text, previas)) {
+                    basura = true
+                    textoFinal = Charla.DISCULPA
+                }
+            }
+            if (basura) {
+                // Una respuesta sin sentido NO se guarda: los modelos chicos repiten lo que ven en su propio historial
+                if (history.isNotEmpty() && history.last().first == "user") history.removeAt(history.lastIndex)
+                guardarContexto()
+            } else if (reply.isNotEmpty()) {
+                history.add("assistant" to textoFinal)
+                ultimoCentral = !porCharla
+                ultimoCentralHasta = SystemClock.elapsedRealtime() + 180_000
                 guardarContexto()
             } else if (cancelado && history.isNotEmpty()) {
                 history.removeAt(history.lastIndex)  // no dejar un "user" suelto
             }
-            if (!vozEnVivo && reply.isNotEmpty()) {
+            if (!vozEnVivo && (reply.isNotEmpty() || basura)) {
                 // Modo por defecto: primero se muestra la respuesta completa y recién entonces empieza la voz (de corrido)
-                emitirYa("Jarvis: " + reply.toString().trim() + (if (cancelado) " […]" else "") + pieFuentes(fuentesWeb, cancelado) + "\n")
-                if (!cancelado) voiceOut.feed(ticket, reply.toString())
+                emitirYa("Jarvis: " + textoFinal.trim() + (if (cancelado) " […]" else "") + pieFuentes(fuentesWeb, cancelado) + "\n")
+                if (!cancelado) voiceOut.feed(ticket, textoFinal)
             }
             voiceOut.endReply(ticket)                       // habla lo que quede (si no se cortó)
             if (vozEnVivo) { emitir(pieFuentes(fuentesWeb, cancelado)); emitir("\n") }
@@ -482,9 +576,14 @@ object Assistant {
             }
             while (history.isNotEmpty() && history[0].first != "user") history.removeAt(0)
             if (history.isNotEmpty() && history.last().first == "user") history.removeAt(history.lastIndex)
+            if (Charla.depurar(history)) guardarContexto()     // quita respuestas sin sentido guardadas por versiones anteriores
         } catch (e: Exception) {
             history.clear()
         }
+        // La memoria también pudo contaminarse con frases repetidas: se borran esas líneas
+        try {
+            for (m in Memory.todos(app)) if (Charla.memoriaLimpia(m).isEmpty()) Memory.borrar(app, m)
+        } catch (_: Exception) {}
     }
 
     /** "Nueva conversación": olvida el contexto reciente (no toca lo que pediste recordar). */
