@@ -369,7 +369,18 @@ object Assistant {
         }
 
         // 1b) «Hazme un ensayo» sin tema: se pregunta el tema (en vez de inventarlo) y la siguiente respuesta lo completa
+        // 1a) Puerta de aclaración: si Jarvis acaba de preguntar «¿y en Brasil respecto a qué?», esta respuesta decide qué se hace
+        val acl = Proceso.aclaracion
+        Proceso.aclaracion = null
         var texto = entrada
+        if (acl != null && acl.tema.length >= 8 && SystemClock.elapsedRealtime() < acl.hasta) {
+            when (Proceso.eleccion(entrada)) {
+                Proceso.Eleccion.BUSCAR -> texto = "busca " + acl.tema + " " + acl.texto
+                Proceso.Eleccion.EXPLICAR -> texto = acl.tema + " " + acl.texto
+                Proceso.Eleccion.CANCELAR -> { responderLocal(entrada, Reply("De acuerdo, señor.")); return }
+                Proceso.Eleccion.OTRA -> {}
+            }
+        }
         val pend = pendienteTarea
         pendienteTarea = null
         if (pend != null) {
@@ -393,11 +404,19 @@ object Assistant {
             responderLocal(text, Reply("Estoy cargando el modelo, dame unos segundos."))
             return
         }
-        // «Y en Brasil» como primer mensaje: no hay nada que continuar. Se pregunta al instante en vez de dejar que el modelo invente.
-        if (Web.esContinuacion(text) && history.none { it.first == "user" && it.second != "(Jarvis toma la iniciativa)" }) {
-            responderLocal(text, Reply("No tengo de qué veníamos hablando, señor: ¿«$text» qué? Dígame el tema completo y lo busco o lo explico."))
+        // Puerta 1 (aclarar): un seguimiento corto que cambia de lugar o persona («y en Brasil») sin una búsqueda reciente
+        // no se adivina con la memoria del modelo (inventa): se pregunta a qué se refiere.
+        Proceso.evaluarAclaracion(
+            text, history.lastOrNull { it.first == "user" && it.second != "(Jarvis toma la iniciativa)" }?.second,
+            SystemClock.elapsedRealtime() < webHasta, SystemClock.elapsedRealtime()
+        )?.let { a ->
+            Proceso.abrir(text)
+            Proceso.paso("Aclarar: seguimiento corto sin una búsqueda reciente; pregunté a qué se refería en vez de adivinar")
+            Proceso.aclaracion = a
+            responderLocal(text, Reply(a.pregunta))
             return
         }
+        Proceso.abrir(text)
         ocupado = true
         val miGen = ++genId
         HandsFree.alEmpezarAHablar()                // apaga el micrófono mientras Jarvis piensa y habla
@@ -416,12 +435,13 @@ object Assistant {
         recortarHistorial()
         // Búsqueda en vivo: si la pregunta es de datos o actualidad, se busca en internet mientras arranca el motor
         val previo = history.dropLast(1).lastOrNull { it.first == "user" }?.second
-        val consultaWeb = if (text.trim().split(Regex("\\s+")).size < 5 && previo != null) "$previo $text" else text
+        val consultaWeb = Proceso.limpiarConsulta(if (text.trim().split(Regex("\\s+")).size < 5 && previo != null) "$previo $text" else text)
         // Internet solo cuando hace falta: actualidad -> siempre; datos dudosos -> con multimodelo decide el especialista de
         // búsqueda (sin él se busca, como antes); charla, tareas y preguntas sobre Jarvis se contestan en local.
         val nivelBase = if (Ajustes.busquedaEnChat(app) && !Planteo.esAlgebraico(text)) Web.nivelBusqueda(text) else 0
         // Seguimiento de una búsqueda reciente («¿y en Brasil?»): también busca, con la consulta unida a la pregunta anterior
         val nivel = if (nivelBase == 0 && Ajustes.busquedaEnChat(app) && SystemClock.elapsedRealtime() < webHasta && Web.esSeguimiento(text)) 2 else nivelBase
+        Proceso.paso("Búsqueda: " + (if (nivel == 2 && nivelBase == 0) "seguimiento de una búsqueda reciente" else Web.evaluarBusqueda(text).second) + " (nivel $nivel)")
         val multi = Motores.activo(app)
         val consultarEspecialista = nivel == 1 && multi
         val buscarWeb = nivel == 2 || (nivel == 1 && !multi)
@@ -450,6 +470,8 @@ object Assistant {
             var tPrimero = 0L        // llegó la primera palabra
             var tokens = 0
             var fuentesWeb: List<String> = emptyList()
+            var hayEvidencia = false         // se consiguieron datos de internet para esta respuesta
+            var promptConocido = ""          // todo lo que el modelo tenía delante (para controlar lo que responde)
             var porCharla = false
             try {
                 // Si el motor se apagó por inactividad, aquí se vuelve a encender
@@ -459,6 +481,9 @@ object Assistant {
                 estado("Respondiendo…")
                 val web = webListo[0]
                 fuentesWeb = web?.second.orEmpty()
+                hayEvidencia = web != null
+                Proceso.paso(if (web != null) "Internet: ${web.second.size} fuente(s), ${web.first.length} car. de evidencia ya comprimida"
+                    else if (falloWeb[0]) "Internet: se intentó y falló; el modelo debe decir que no pudo verificar" else "Internet: no hizo falta")
                 // Prefijo estable (sistema + historial) para reutilizar la caché; lo variable (memoria, web) va pegado al último mensaje.
                 // Texto con tema propio (ensayo, cuento, carta…): solo ese mensaje, sin historial ni memoria que se cuelen en el texto
                 val aislado = Charla.esTextoAutonomo(text)
@@ -480,8 +505,9 @@ object Assistant {
                 }
                 val extra = (if (aislado) "" else memoriaDinamica().let { if (it.isEmpty()) "" else "\n\n[Datos del usuario]\n$it" }) +
                     (if (!problema) "" else if (notaPlanteo.isNotEmpty()) notaPlanteo else Logica.GUIA) + (web?.first ?: "") +
-                    (if (falloWeb[0]) "\n\n(No pude consultar internet ahora: contesta solo con lo que sabes y di claramente que no pudiste verificar datos actuales.)" else "") +
-                    (if (nivel == 0 && history.size >= 3 && Web.esContinuacion(text)) "\n\n(Es una pregunta corta que continúa lo inmediatamente anterior de la conversación: respóndela en ese contexto y no retomes textos ni tareas anteriores si no te lo piden.)" else "")
+                    (if (falloWeb[0]) "\n\n(No pude consultar internet ahora: contesta solo con lo que sabes y di claramente que no pudiste verificar datos actuales.)" else "")
+                promptConocido = extra + " " + history.joinToString(" ") { it.second } + " " + Parsers.fechaHoy()
+                Proceso.paso("Contexto extra enviado: ${extra.length} car. (memoria, internet y guías)")
                 val base = Compresor.historia(if (aislado) history.takeLast(1) else if (problema) Logica.recortar(history) else history)
                 val hist = if (extra.isEmpty() || base.isEmpty() || base.last().first != "user") base
                     else base.dropLast(1) + (base.last().first to base.last().second + extra)
@@ -506,6 +532,7 @@ object Assistant {
                 if (nivel == 0 && web == null && multi && !Companero.pideCriterio(text) && Orquestador.esCharla(text, siguiendoCentral()) &&
                     Motores.asegurar(app, Motores.Rol.CHARLA) { estado(it) }) {
                     estado("Respondiendo…")
+                    Proceso.paso("Responde: especialista de charla (Gemma 1B)")
                     val msgsCharla = listOf("system" to (Orquestador.SISTEMA_CHARLA + " Hoy es ${Parsers.fechaHoy()}.")) +
                         Orquestador.EJEMPLOS_CHARLA + hist
                     try {
@@ -522,10 +549,13 @@ object Assistant {
                 if (!atendido) {
                     val ligero = Engine.modeloActual(app).id == "ligero"
                     if (ligero) {
+                        Proceso.paso("Responde: modelo ligero (no razona)")
                         Chat.streamLigero(msgs, alToken)        // el 0.8B no razona (tiende a entrar en bucles)
                     } else if (Razonar.necesita(text)) {
+                        Proceso.paso("Responde: el central, razonando (lo pediste)")
                         Chat.streamRazonar(msgs, { if (miGen == genId) estado("Pensando…") }, alToken)
                     } else {
+                        Proceso.paso("Responde: el central")
                         generarCentral(msgs)
                     }
                 }
@@ -556,6 +586,13 @@ object Assistant {
                 emitir("\n[error: ${e.message}]")
             }
             var textoFinal = if (vozEnVivo) reply.toString() else Compresor.burbuja(Verificar.corregirTexto(Charla.limpiar(reply.toString())))
+            // Puerta de control: horas y cifras que no salen de ningún dato que se le dio al modelo no se dan por buenas
+            if (!vozEnVivo && reply.isNotEmpty() && !cancelado) {
+                val control = Proceso.controlar(textoFinal, promptConocido, hayEvidencia, nivelBase >= 1)
+                textoFinal = control.texto
+                control.notas.forEach { Proceso.paso("Control: $it") }
+                Proceso.confianza(control.confianza)
+            }
             var basura = false
             if (reply.isNotEmpty() && !cancelado) {
                 val previas = Charla.respuestasPrevias(history.dropLast(1), text)
@@ -664,6 +701,8 @@ object Assistant {
             (if (Ajustes.nucleosFijos(app)) " fijos" else "")
         val calor = if (Termico.nivel(app) >= Termico.TIBIO) " · " + Termico.descripcion(app) else ""
         val prio = if (Ajustes.prioridadMaxima(app)) " · prioridad máx" else ""
+        Proceso.paso("Medidas: primera palabra %.1f s, %.1f tok/s".format(esperaMs / 1000f, tps) +
+            (if (Chat.ultimoPromptN > 0) ", leyó ${Chat.ultimoPromptN} tok (+${Chat.ultimoCacheN} de caché)" else ""))
         val leyo = if (Chat.ultimoPromptN > 0) " · leyó ${Chat.ultimoPromptN} tok" + (if (Chat.ultimoCacheN > 0) " (+${Chat.ultimoCacheN} de caché)" else "") else ""
         estado("Jarvis listo · primera palabra %.1f s%s · %.1f tok/s · hilos %s%s%s%s".format(esperaMs / 1000f, leyo, tps, hilos, prio, motor, calor))
     }

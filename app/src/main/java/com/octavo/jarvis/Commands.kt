@@ -92,6 +92,7 @@ object Commands {
     private val rxContraria = Regex("""^(?:llevame la contraria|llevame la contra|ponte critico|se critico|modo debate|modo critico|discute conmigo|debate conmigo)$""")
     private val rxFinDebate = Regex("""^(?:terminemos el debate|termina el debate|fin del debate|basta de debate|deja de llevarme la contraria|sin debate)$""")
     private val rxCompanero = Regex("""^(activa|enciende|prende|desactiva|apaga) (?:el |la )?(?:modo )?(?:compa(?:ñ|n)ero|iniciativa|conversacion espontanea|proactividad)$""")
+    private val rxTraza = Regex("""^(?:por que (?:respondiste|dijiste|contestaste) (?:eso|asi)|como llegaste a (?:eso|esa respuesta)|como decidiste|muestrame tu razonamiento|que pensaste|explica tu respuesta|traza)$""")
     private val rxTema = Regex("""^(?:propon(?:me)? (?:un )?tema|de que hablamos|dime algo interesante|sorprendeme|cuentame algo interesante|inicia una conversacion)$""")
     private val rxAvances = Regex("""^(?:como vamos|avances|que avanzaste|que has hecho|en que vas|dime los avances|informe de avances|muestrame los avances|que tal vas)$""")
     private val rxMulti = Regex("""^(activa|enciende|prende|desactiva|apaga) (?:el )?(?:modo )?(?:multimodelo|multi modelo|varios modelos|modelos multiples)$""")
@@ -582,6 +583,7 @@ object Commands {
             return Reply(if (on) "Iniciativa activada: de vez en cuando le propondré temas, le contaré avances y le discutiré lo que no me convenza. Si le molesto, dígame «desactiva la iniciativa»."
                 else "Iniciativa desactivada: hablo solo cuando usted me hable.")
         }
+        if (rxTraza.matches(f)) return Reply(Proceso.ultima())
         if (rxTema.matches(f)) return Reply(Companero.propuesta(ctx))
         if (rxAvances.matches(f)) return Reply(Companero.avances(ctx))
         rxMulti.find(f)?.let { m ->

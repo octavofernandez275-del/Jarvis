@@ -232,17 +232,29 @@ object Web {
      * 1 = dudoso (con el modo multimodelo decide el especialista de búsqueda; sin él, se busca);
      * 2 = buscar seguro (actualidad o pedido explícito: noticias, precios, resultados, «busca…»).
      */
-    fun nivelBusqueda(q: String): Int {
+    fun nivelBusqueda(q: String): Int = evaluarBusqueda(q).first
+
+    /** Nivel de búsqueda y el motivo (para explicar la decisión con «por qué respondiste eso»). */
+    fun evaluarBusqueda(q: String): Pair<Int, String> {
         val t = plegar(q).trim()
         val n = t.split(Regex("\\s+")).size
         val explicito = rxExplicito.containsMatchIn(t)
-        if (n < 2 || (n < 3 && !explicito)) return 0
-        if (rxNoWebFuerte.containsMatchIn(t)) return 0
-        if (explicito || rxSeguro.containsMatchIn(t)) return 2
-        if (rxNoWebDebil.containsMatchIn(t)) return 0
-        if (rxFresco.containsMatchIn(t) && rxPregunta.containsMatchIn(t)) return 1
-        if (rxDudoso.containsMatchIn(t)) return 1
-        return 0
+        if (n < 2 || (n < 3 && !explicito)) return 0 to "mensaje muy corto"
+        if (rxNoWebFuerte.containsMatchIn(t)) return 0 to "es una tarea o una charla: no se busca"
+        if (explicito) return 2 to "pediste buscar"
+        if (rxSeguro.containsMatchIn(t)) return 2 to "dato de actualidad"
+        if (rxNoWebDebil.containsMatchIn(t)) return 0 to "pregunta sobre Jarvis: se contesta en local"
+        if (rxFresco.containsMatchIn(t) && rxPregunta.containsMatchIn(t)) return 1 to "pregunta de hechos recientes"
+        if (rxDudoso.containsMatchIn(t)) return 1 to "pregunta de hechos"
+        return 0 to "no hay motivo para buscar"
+    }
+
+    private val rxCambioEntidad = Regex("""^y (?:en|de|con|para|por|cuando|cuanto|cuantos|donde|quien|cual)\b""")
+
+    /** «y en Brasil», «y de Francia»: la misma pregunta de antes pero con otro lugar o persona. */
+    fun esCambioDeEntidad(q: String): Boolean {
+        val t = plegar(q).trim()
+        return t.split(Regex("\\s+")).size <= 6 && rxCambioEntidad.containsMatchIn(t)
     }
 
     /** «¿Y en Brasil?», «pero entonces…»: continúa lo inmediatamente anterior (no es una pregunta nueva). */
