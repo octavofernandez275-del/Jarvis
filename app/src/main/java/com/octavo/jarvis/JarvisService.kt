@@ -132,6 +132,7 @@ class JarvisService : Service() {
     override fun onDestroy() {
         instancia = null
         handler.removeCallbacks(vigilante)
+        try { Nucleo.guardar(this) } catch (_: Exception) {}      // la memoria cognitiva no se pierde al cerrar el servicio
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

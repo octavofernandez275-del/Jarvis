@@ -95,6 +95,7 @@ object Assistant {
     private val relojCompanero = object : Runnable {
         override fun run() {
             try { companeroTic() } catch (_: Exception) {}
+            try { Nucleo.tic(app) } catch (_: Exception) {}
             main.postDelayed(this, 60_000)
         }
     }
@@ -118,6 +119,7 @@ object Assistant {
         registrarCierres()                     // "caja negra": guarda el motivo de un cierre inesperado
         cargarContexto()                       // retoma la conversación reciente si la app se había cerrado
         Termico.iniciar(app)
+        Nucleo.iniciar(app)                    // núcleo cognitivo: memoria, gobernanza, objetivos (carga en segundo plano)
         EngineManager.iniciar(app)
         JarvisService.crearCanales(app)
         ultimaActividad = SystemClock.elapsedRealtime()
@@ -223,7 +225,7 @@ object Assistant {
     /** Cada minuto: si hay algo que decir por iniciativa propia (con la app abierta y sin que estés hablando), lo dice. */
     private fun companeroTic() {
         if (!iniciado || !listo || !modeloListo || !visible || ocupado || generando || HandsFree.activo) return
-        val texto = Companero.tic(app, SystemClock.elapsedRealtime() - ultimaActividad) ?: return
+        val texto = Companero.tic(app, SystemClock.elapsedRealtime() - ultimaActividad) ?: Nucleo.iniciativa() ?: return
         proactivo(texto)
     }
 
@@ -426,12 +428,19 @@ object Assistant {
         if (vozEnVivo) voiceOut.preparar()
         // Modo por defecto: solo se muestra tu mensaje; la respuesta aparece COMPLETA cuando termina de generarse
         emitir(if (vozEnVivo) "\nTú: $text\nJarvis: " else "\nTú: $text\n")
+        // Tema nuevo sin relación con lo anterior: se suelta el historial para no mezclar asuntos (y se lee menos texto)
+        val previoUsuario = history.lastOrNull { it.first == "user" && it.second != "(Jarvis toma la iniciativa)" }?.second
+        if (history.size >= 2 && Nucleo.cambioDeTema(text, previoUsuario)) {
+            Proceso.paso("Contexto: tema nuevo sin relación con el anterior; descarté el historial para no mezclarlos")
+            history.clear()
+        }
         history.add("user" to text)
         // Memoria: anota solo lo que el usuario cuenta de sí mismo (nombre, dónde vive, gustos…) y se lo avisa
         try {
             val aprendido = Memory.aprender(app, text)
             if (aprendido.isNotEmpty()) emitir("\nMemoria: 🧠 Anotado: " + aprendido.joinToString(" · ") + "\n")
         } catch (_: Exception) {}
+        Nucleo.alEntrada(text)?.let { emitir("\nMemoria: 🧠 $it\n") }   // grafo de conocimiento: avisa si corrige algo que ya sabía
         recortarHistorial()
         // Búsqueda en vivo: si la pregunta es de datos o actualidad, se busca en internet mientras arranca el motor
         val previo = history.dropLast(1).lastOrNull { it.first == "user" }?.second
@@ -473,6 +482,7 @@ object Assistant {
             var hayEvidencia = false         // se consiguieron datos de internet para esta respuesta
             var promptConocido = ""          // todo lo que el modelo tenía delante (para controlar lo que responde)
             var porCharla = false
+            var bucleCortado = false         // la metacognición detectó un bucle y cortó la generación
             try {
                 // Si el motor se apagó por inactividad, aquí se vuelve a encender
                 if (!EngineManager.asegurar(app) { estado(it) }) throw Exception("el motor no arrancó")
@@ -504,6 +514,7 @@ object Assistant {
                     if (sol != null) notaPlanteo = Planteo.nota(sol)
                 }
                 val extra = (if (aislado) "" else memoriaDinamica().let { if (it.isEmpty()) "" else "\n\n[Datos del usuario]\n$it" }) +
+                    (if (aislado || nivel == 0 && Orquestador.esCharla(text, siguiendoCentral())) "" else Nucleo.contexto(app, text)) +
                     (if (!problema) "" else if (notaPlanteo.isNotEmpty()) notaPlanteo else Logica.GUIA) + (web?.first ?: "") +
                     (if (falloWeb[0]) "\n\n(No pude consultar internet ahora: contesta solo con lo que sabes y di claramente que no pudiste verificar datos actuales.)" else "")
                 promptConocido = extra + " " + history.joinToString(" ") { it.second } + " " + Parsers.fechaHoy()
@@ -517,6 +528,7 @@ object Assistant {
                     if (tokens == 0) tPrimero = SystemClock.elapsedRealtime()
                     tokens++
                     reply.append(t)
+                    if (tokens % 48 == 0 && Metacognicion.hayBucle(reply)) { bucleCortado = true; throw Cancelado() }
                     if (vozEnVivo) {                        // modo "en vivo": el texto aparece y se habla a medida que llega
                         emitir(t)
                         voiceOut.feed(ticket, t)
@@ -581,9 +593,15 @@ object Assistant {
                     }
                 }
             } catch (e: Cancelado) {
-                cancelado = true
+                cancelado = !bucleCortado          // un bucle cortado por la metacognición no es una interrupción del usuario
             } catch (e: Exception) {
                 emitir("\n[error: ${e.message}]")
+            }
+            if (bucleCortado) {
+                val limpio = Metacognicion.recortarBucle(reply.toString())
+                reply.setLength(0); reply.append(limpio)
+                Proceso.paso("Metacognición: la respuesta entró en bucle; corté lo repetido")
+                Bus.publicar("error.generacion.bucle", text.take(60))
             }
             var textoFinal = if (vozEnVivo) reply.toString() else Compresor.burbuja(Verificar.corregirTexto(Charla.limpiar(reply.toString())))
             // Puerta de control: horas y cifras que no salen de ningún dato que se le dio al modelo no se dan por buenas
@@ -601,6 +619,7 @@ object Assistant {
                     textoFinal = Charla.DISCULPA
                 }
             }
+            if (!cancelado && !basura && reply.isNotEmpty()) Nucleo.alSalida(app, text, textoFinal, hayEvidencia, nivelBase >= 1, Proceso.ultimaConfianza(), fuentesWeb)
             if (basura) {
                 // Una respuesta sin sentido NO se guarda: los modelos chicos repiten lo que ven en su propio historial
                 if (history.isNotEmpty() && history.last().first == "user") history.removeAt(history.lastIndex)
@@ -684,8 +703,9 @@ object Assistant {
     /** Recorta el historial por tandas (ver HIST_MAX) y lo deja siempre empezando por un mensaje del usuario. */
     private fun recortarHistorial() {
         fun chars() = history.sumOf { it.second.length }
-        if (history.size <= HIST_MAX && chars() <= HIST_MAX_CHARS) return
-        while (history.size > 1 && (history.size > HIST_KEEP || chars() > HIST_KEEP_CHARS)) {
+        val factor = Recursos.factorHistorial(app)      // teléfono saturado o en ahorro: menos historial (menos RAM, primera palabra antes)
+        if (history.size <= HIST_MAX && chars() <= (HIST_MAX_CHARS * factor).toInt()) return
+        while (history.size > 1 && (history.size > HIST_KEEP || chars() > (HIST_KEEP_CHARS * factor).toInt())) {
             val quitado = history.removeAt(0)
             if (quitado.first == "user") try { Memory.agregarTema(app, quitado.second) } catch (_: Exception) {}   // queda anotado de qué se habló
         }
@@ -695,6 +715,7 @@ object Assistant {
     /** Línea de estado con los tiempos de la última respuesta, para comparar mejoras con números reales. */
     private fun mostrarMedicion(motorMs: Long, esperaMs: Long, generacionMs: Long, tokens: Int) {
         val tps = if (generacionMs > 300) tokens * 1000f / generacionMs else 0f
+        Nucleo.medicion(esperaMs, tps)
         val motor = if (motorMs > 1000) " · motor %.0f s".format(motorMs / 1000f) else ""
         val tb = Ajustes.hilosLecturaEfectivos(app)
         val hilos = Ajustes.hilosEfectivos(app).toString() + (if (tb > 0) "/$tb" else "") +

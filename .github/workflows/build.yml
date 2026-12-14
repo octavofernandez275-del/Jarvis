@@ -13,6 +13,22 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.10.2 }
+      - name: Registrar commit
+        run: |
+          mkdir -p registros
+          echo "${GITHUB_SHA}" > registros/commit.txt
+          echo "rama: ${GITHUB_REF_NAME}" >> registros/commit.txt
+      - name: Pruebas JVM (obligatorias; si fallan, no hay APK validado)
+        run: set -o pipefail; gradle testDebugUnitTest --no-daemon -PgitSha=${GITHUB_SHA::7} 2>&1 | tee registros/pruebas-jvm.log
+      - name: Subir informes de pruebas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: informes-pruebas-jvm
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+            registros/
       - name: Compilar llama-server para Android arm64
         run: |
           git clone --depth 1 https://github.com/ggml-org/llama.cpp
@@ -28,7 +44,22 @@ jobs:
           mkdir -p app/src/main/jniLibs/arm64-v8a
           cp build-llama/bin/llama-server app/src/main/jniLibs/arm64-v8a/libllama_server.so
       - name: Compilar APK
-        run: gradle assembleDebug --no-daemon
+        run: set -o pipefail; gradle assembleDebug --no-daemon -PgitSha=${GITHUB_SHA::7} 2>&1 | tee registros/compilacion.log
+      - name: Comprobar que el APK es de este commit
+        run: |
+          set -e
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          "$AAPT" dump badging "$APK" | grep -E "package:|versionName" | tee registros/apk-version.txt
+          grep -q "versionName='1.3-${GITHUB_SHA::7}'" registros/apk-version.txt
+          sha256sum "$APK" | tee registros/apk-sha256.txt
+          echo "OK: el APK corresponde al commit ${GITHUB_SHA}" | tee -a registros/apk-version.txt
+      - name: Subir registros
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registros-compilacion
+          path: registros/
       - uses: actions/upload-artifact@v4
         with:
           name: jarvis-apk

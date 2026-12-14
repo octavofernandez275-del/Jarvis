@@ -40,6 +40,11 @@ object Proceso {
         if (c.isNotEmpty()) trazas.lastOrNull()?.confianza = c
     }
 
+    @Synchronized fun ultimaConfianza(): String = trazas.lastOrNull()?.confianza.orEmpty()
+
+    /** Los pasos de la última decisión en una línea (para el registro de decisiones del núcleo). */
+    @Synchronized fun resumenUltimo(): String = trazas.lastOrNull()?.pasos?.joinToString(" → ")?.take(200).orEmpty()
+
     /** Explica la última decisión paso a paso (comando «por qué respondiste eso»). */
     @Synchronized fun ultima(): String {
         val t = trazas.lastOrNull()

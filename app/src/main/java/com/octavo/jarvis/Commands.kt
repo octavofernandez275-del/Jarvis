@@ -214,6 +214,7 @@ object Commands {
             ?: motorModo(ctx, f)
             ?: nucleos(ctx, f)
             ?: modos(ctx, f)
+            ?: Nucleo.comando(ctx, orig, f)
             ?: tareas(ctx, orig, f)
             ?: memoria(ctx, orig, f)
             ?: Calculo.resolver(f)?.let { Reply(it) }

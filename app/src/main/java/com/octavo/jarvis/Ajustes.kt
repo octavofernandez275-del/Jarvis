@@ -52,7 +52,7 @@ object Ajustes {
         val n = Termico.nivel(ctx)
         return when {
             n >= Termico.CRITICO -> 2
-            Termico.ahorroEnergia(ctx) -> 1      // el calor "caliente" ya no resta hilos: solo el crítico y el ahorro de energía
+            Termico.ahorroEnergia(ctx) || Recursos.modo(ctx) == Recursos.Modo.AHORRO -> 1      // el calor "caliente" ya no resta hilos: solo el crítico y el ahorro de energía
             else -> 0
         }
     }
