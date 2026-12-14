@@ -20,8 +20,12 @@ object Orquestador {
             """traduce|redacta|redactame|escribe|escribeme|programa|codigo|calcula|resuelve|paso a paso|define|definicion|""" +
             """que es|que son|quien fue|quien es|quienes|cual es|cuales son|cuanto|cuantos|cuantas|cuando|donde|ensename|detalla|""" +
             """ventajas|desventajas|tarea|presentacion|documento|proyecto|plan|sobre|significa|historia|recomienda|recomiendame|""" +
-            """consejo|consejos|corrige|mejora|reescribe|completa|continua|sigue|termina)\b"""
+            """consejo|consejos|corrige|mejora|reescribe|completa|continua|sigue|termina|""" +
+            """como funcionan|como trabaja\w*|para que sirve\w*|que hace|que hacen|que significa\w*|en que consiste|hablame|cuentame sobre|que sabes|""" +
+            """me puedes explicar|puedes explicar|a que se debe|cual es la diferencia)\b"""
     )
+    // Una pregunta con contenido («¿qué procesadores usan los Android?») no es charla aunque no use ninguna de las palabras de arriba
+    private val rxPregunta = Regex("""^[¿\s]*(?:que|como|cual|cuales|quien|quienes|donde|cuando|cuanto|cuantos|cuantas|por que|para que|en que|a que)\b""")
 
     /**
      * Conversación corriente: mensajes cortos que no piden hacer, explicar ni saber nada.
@@ -34,6 +38,7 @@ object Orquestador {
         if (f.length > 110 || palabras > 14) return false
         if (seguimientoCentral && palabras <= 9) return false
         if (Razonar.necesita(f) || Logica.esProblema(f)) return false
+        if (rxPregunta.containsMatchIn(f) && Texto.palabras(f).size >= 3) return false
         return !rxCentral.containsMatchIn(f)
     }
 

@@ -486,7 +486,13 @@ object Assistant {
             try {
                 // Si el motor se apagó por inactividad, aquí se vuelve a encender
                 if (!EngineManager.asegurar(app) { estado(it) }) throw Exception("el motor no arrancó")
-                if (hiloWeb != null) { estado("Buscando en internet…"); try { hiloWeb.join(if (consultarEspecialista) 60_000 else 15_000) } catch (_: InterruptedException) {} }
+                esperaWebMs = 0L
+                if (hiloWeb != null) {
+                    estado("Buscando en internet…")
+                    val tw = SystemClock.elapsedRealtime()
+                    try { hiloWeb.join(if (consultarEspecialista) 60_000 else 15_000) } catch (_: InterruptedException) {}
+                    esperaWebMs = SystemClock.elapsedRealtime() - tw
+                }
                 tListo = SystemClock.elapsedRealtime()
                 estado("Respondiendo…")
                 val web = webListo[0]
@@ -713,6 +719,8 @@ object Assistant {
     }
 
     /** Línea de estado con los tiempos de la última respuesta, para comparar mejoras con números reales. */
+    @Volatile private var esperaWebMs = 0L      // cuánto se esperó a internet (o al especialista de búsqueda) antes de poder responder
+
     private fun mostrarMedicion(motorMs: Long, esperaMs: Long, generacionMs: Long, tokens: Int) {
         val tps = if (generacionMs > 300) tokens * 1000f / generacionMs else 0f
         Nucleo.medicion(esperaMs, tps)
@@ -722,6 +730,10 @@ object Assistant {
             (if (Ajustes.nucleosFijos(app)) " fijos" else "")
         val calor = if (Termico.nivel(app) >= Termico.TIBIO) " · " + Termico.descripcion(app) else ""
         val prio = if (Ajustes.prioridadMaxima(app)) " · prioridad máx" else ""
+        // Etapas: «motorMs» es lo que pasó antes de enviar el prompt (arranque del motor + espera de internet);
+        // «esperaMs» es solo el tiempo que llama-server tardó en leer el prompt y soltar la primera palabra
+        Proceso.paso("Etapas: arranque del motor %.1f s, espera de internet %.1f s, lectura del prompt hasta la primera palabra %.1f s".format(
+            maxOf(0L, motorMs - esperaWebMs) / 1000f, esperaWebMs / 1000f, esperaMs / 1000f))
         Proceso.paso("Medidas: primera palabra %.1f s, %.1f tok/s".format(esperaMs / 1000f, tps) +
             (if (Chat.ultimoPromptN > 0) ", leyó ${Chat.ultimoPromptN} tok (+${Chat.ultimoCacheN} de caché)" else ""))
         val leyo = if (Chat.ultimoPromptN > 0) " · leyó ${Chat.ultimoPromptN} tok" + (if (Chat.ultimoCacheN > 0) " (+${Chat.ultimoCacheN} de caché)" else "") else ""

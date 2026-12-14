@@ -492,6 +492,32 @@ object Pruebas {
             val nada = Coordinador.elegir("hola que tal")
             exige(calculo.firstOrNull() == Agentes.Funcion.ANALISTA && investiga.firstOrNull() == Agentes.Funcion.INVESTIGADOR && nada.isEmpty(), "$calculo $investiga $nada")
         })
+        r.add(prueba("enrutador: una pregunta de contenido no es charla; el saludo sí") {
+            val abs = Orquestador.esCharla("¿Cómo funcionan los frenos ABS?")
+            val cpu = Orquestador.esCharla("¿Qué procesadores usan los celulares Android?")
+            val hola = Orquestador.esCharla("hola Jarvis, ¿cómo andas hoy?")
+            val dia = Orquestador.esCharla("qué tal tu día")
+            exige(!abs && !cpu && hola && dia, "abs=$abs cpu=$cpu hola=$hola dia=$dia")
+        })
+        r.add(prueba("calculadora: 347 × 829 con el símbolo × y por escrito") {
+            val a = Calculo.resolver(Parsers.fold("¿Cuánto es 347 × 829?"))
+            val b = Calculo.resolver(Parsers.fold("calcula 347 x 829"))
+            val c = Calculo.resolver(Parsers.fold("cuanto es 347x829"))
+            val d = Calculo.resolver(Parsers.fold("mi pantalla es 1920x1080"))
+            exige(a == "El resultado es 287663." && b == a && c == a && d == null, "a=$a b=$b c=$c d=$d")
+        })
+        r.add(prueba("calculadora: descuento y recargo con $ y puntos de miles") {
+            val a = Calculo.resolver(Parsers.fold("¿Cuánto es un descuento del 18% sobre $85.000?"))
+            val b = Calculo.resolver(Parsers.fold("si un producto cuesta $85.000 y tiene 18% de descuento"))
+            val c = Calculo.resolver(Parsers.fold("calcula el iva del 21% sobre 1.000"))
+            exige(a == "El descuento es $15.300 y el precio final queda en $69.700." && b == a && c == "El iva es $210 y el total queda en $1.210.", "a=$a b=$b c=$c")
+        })
+        r.add(prueba("verificador: corrige un resultado con punto de miles y respeta un enunciado con miles") {
+            val mal = Verificar.corregirTexto("El resultado es 347 × 829 = 288.563 en total.")
+            val bien = Verificar.corregirTexto("Son 347 × 829 = 287.663.")
+            val ambiguo = Verificar.corregirTexto("1.200 + 300 = 1500")
+            exige(mal.contains("287.663") && !mal.contains("288.563") && bien == "Son 347 × 829 = 287.663." && ambiguo == "1.200 + 300 = 1500", "mal=$mal bien=$bien amb=$ambiguo")
+        })
         r.add(prueba("telemetría: mide, cuenta errores y no propaga excepciones") {
             val v = Telemetria.medir("prueba.modulo", -1) { throw IllegalStateException("x") }
             val f = Telemetria.filas().firstOrNull { it.nombre == "prueba.modulo" }
