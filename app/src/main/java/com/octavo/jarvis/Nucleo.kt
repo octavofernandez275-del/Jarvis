@@ -356,6 +356,9 @@ object Pruebas {
 
     private fun exige(cond: Boolean, msg: String): String? = if (cond) null else msg
 
+    /** Igual que Commands.interpretar: sin signos de apertura/cierre y sin tildes. */
+    private fun ent(s: String): String = Parsers.fold(s.trim().trim('¿', '¡', ' ', '.', '!', '?', ','))
+
     fun puras(): List<Resultado> {
         val r = ArrayList<Resultado>()
         r.add(prueba("grafo: un dato nuevo reemplaza al viejo en relaciones de un solo valor") {
@@ -500,16 +503,16 @@ object Pruebas {
             exige(!abs && !cpu && hola && dia, "abs=$abs cpu=$cpu hola=$hola dia=$dia")
         })
         r.add(prueba("calculadora: 347 × 829 con el símbolo × y por escrito") {
-            val a = Calculo.resolver(Parsers.fold("¿Cuánto es 347 × 829?"))
-            val b = Calculo.resolver(Parsers.fold("calcula 347 x 829"))
-            val c = Calculo.resolver(Parsers.fold("cuanto es 347x829"))
-            val d = Calculo.resolver(Parsers.fold("mi pantalla es 1920x1080"))
+            val a = Calculo.resolver(ent("¿Cuánto es 347 × 829?"))
+            val b = Calculo.resolver(ent("calcula 347 x 829"))
+            val c = Calculo.resolver(ent("cuanto es 347x829"))
+            val d = Calculo.resolver(ent("mi pantalla es 1920x1080"))
             exige(a == "El resultado es 287663." && b == a && c == a && d == null, "a=$a b=$b c=$c d=$d")
         })
         r.add(prueba("calculadora: descuento y recargo con $ y puntos de miles") {
-            val a = Calculo.resolver(Parsers.fold("¿Cuánto es un descuento del 18% sobre $85.000?"))
-            val b = Calculo.resolver(Parsers.fold("si un producto cuesta $85.000 y tiene 18% de descuento"))
-            val c = Calculo.resolver(Parsers.fold("calcula el iva del 21% sobre 1.000"))
+            val a = Calculo.resolver(ent("¿Cuánto es un descuento del 18% sobre $85.000?"))
+            val b = Calculo.resolver(ent("si un producto cuesta $85.000 y tiene 18% de descuento"))
+            val c = Calculo.resolver(ent("calcula el iva del 21% sobre 1.000"))
             exige(a == "El descuento es $15.300 y el precio final queda en $69.700." && b == a && c == "El iva es $210 y el total queda en $1.210.", "a=$a b=$b c=$c")
         })
         r.add(prueba("verificador: corrige un resultado con punto de miles y respeta un enunciado con miles") {

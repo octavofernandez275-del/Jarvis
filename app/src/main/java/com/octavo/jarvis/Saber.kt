@@ -220,7 +220,7 @@ object Extractor {
 /** Fiabilidad de una fuente por su dominio, y de un conjunto de fuentes independientes. Heurística, no un veredicto. */
 object Fiabilidad {
     private val altas = listOf(".gov", ".gob.", ".gov.", ".edu", ".ac.uk", "who.int", "un.org", "nature.com", "science.org", "nih.gov", "reuters.com", "apnews.com", "bbc.com", "bbc.co.uk", "britannica.com")
-    private val bajas = listOf("reddit.com", "quora.com", "medium.com", "blogspot.", "wordpress.com", "facebook.com", "tiktok.com", "twitter.com", "x.com", "answers.yahoo", "pinterest.")
+    private val bajas = listOf("reddit.com", "quora.com", "medium.com", "blogspot.", "wordpress.com", "facebook.com", "tiktok.com", "twitter.com", "x.com", "answers.yahoo.", "pinterest.")
 
     fun dominio(url: String): String = try {
         (URI(url.trim()).host ?: "").lowercase().removePrefix("www.")
@@ -230,9 +230,9 @@ object Fiabilidad {
 
     fun puntaje(dom: String): Int = when {
         dom.isEmpty() -> 40
-        bajas.any { dom.contains(it) } -> 35
+        bajas.any { dom == it || dom.endsWith(".$it") || (it.endsWith(".") && dom.contains(it)) } -> 35
         dom.endsWith("wikipedia.org") -> 75
-        altas.any { dom.contains(it) } -> 85
+        altas.any { if (it.startsWith(".")) dom.contains(it) else (dom == it || dom.endsWith(".$it")) } -> 85
         else -> 55
     }
 
