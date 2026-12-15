@@ -89,7 +89,16 @@ object EngineManager {
 
     /** Android avisa que falta memoria de verdad: si nadie usa el motor, se libera para que no cierren la app entera. */
     fun liberarPorMemoria() {
-        main.post { apagar.run() }
+        main.post {
+            val enUso = synchronized(lockUso) { usos > 0 }
+            if (!enUso) {
+                Engine.stop()
+                // OJO: NO se detiene el servicio. Sin servicio en primer plano el proceso pierde su prioridad y Android lo cierra
+                // entero (conversación incluida). El motor se vuelve a levantar solo en la siguiente pregunta (asegurar).
+                Assistant.estado("Poca memoria: liberé el motor. Se enciende solo cuando le hables.")
+                Bus.publicar("motor.liberado", "poca memoria")
+            }
+        }
     }
 
     /** Apaga el motor ya (botón Detener de la notificación). */

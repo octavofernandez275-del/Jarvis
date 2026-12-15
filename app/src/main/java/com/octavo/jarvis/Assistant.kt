@@ -116,7 +116,9 @@ object Assistant {
         iniciado = true
         app = ctx.applicationContext
         Engine.calcularContexto(app)           // presupuestos de texto según el contexto que el teléfono aguanta
+        cargarTranscript()                     // la pantalla recupera lo que se veía aunque Android haya cerrado la app
         registrarCierres()                     // "caja negra": guarda el motivo de un cierre inesperado
+        Cierres.registrarNuevos(app)?.let { emitir("\nMemoria: ⚠ $it\n") }    // y si fue Android (memoria, señal…), el motivo real
         cargarContexto()                       // retoma la conversación reciente si la app se había cerrado
         Termico.iniciar(app)
         Nucleo.iniciar(app)                    // núcleo cognitivo: memoria, gobernanza, objetivos (carga en segundo plano)
@@ -661,6 +663,42 @@ object Assistant {
 
     private fun archivoContexto() = File(app.filesDir, "contexto.json")
 
+    // ---------- La conversación de la pantalla sobrevive a un cierre del proceso ----------
+
+    private fun archivoTranscript() = File(app.filesDir, "pantalla.txt")
+    private val hiloTranscript by lazy { Hilos.unico("pantalla") }
+    @Volatile private var ultimoGuardadoPantalla = 0L
+
+    /** Guarda lo que se ve (últimos 8.000 caracteres). Con `ya` lo hace sin esperar; si no, como mucho cada 2 s. */
+    fun guardarTranscript(ya: Boolean) {
+        val ahora = SystemClock.elapsedRealtime()
+        if (!ya && ahora - ultimoGuardadoPantalla < 2_000) return
+        ultimoGuardadoPantalla = ahora
+        val copia = transcript.toString().takeLast(8_000)      // se copia en el hilo principal; el disco, en otro
+        try {
+            hiloTranscript.execute {
+                try {
+                    val f = archivoTranscript()
+                    val tmp = File(app.filesDir, "pantalla.txt.tmp")
+                    tmp.writeText(copia)
+                    if (!tmp.renameTo(f)) { f.writeText(copia); tmp.delete() }
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun cargarTranscript() {
+        try {
+            val f = archivoTranscript()
+            if (!f.exists() || transcript.isNotEmpty()) return
+            val t = f.readText()
+            if (t.isNotBlank()) transcript.append(t.trimEnd()).append("\n")
+        } catch (_: Exception) {
+        }
+    }
+
     /** Guarda los últimos mensajes de la conversación. */
     private fun guardarContexto() {
         try {
@@ -788,6 +826,7 @@ object Assistant {
             transcript.append(t)
             if (transcript.length > 20_000) transcript.delete(0, transcript.length - 15_000)
             ui?.texto(t)
+            guardarTranscript(false)
         }
     }
 

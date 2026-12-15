@@ -459,6 +459,7 @@ class MainActivity : Activity(), Assistant.Ui {
 
     override fun onStop() {
         super.onStop()
+        Assistant.guardarTranscript(true)        // al salir queda guardado lo que se veía (por si Android cierra la app)
         Assistant.visible = false
         Assistant.ui = null
         EngineManager.soltar()

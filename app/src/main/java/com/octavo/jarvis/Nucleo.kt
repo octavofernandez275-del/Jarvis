@@ -200,6 +200,7 @@ object Nucleo {
     private val rxExt = Regex("""(?:extensiones|plugins)""")
     private val rxExtOn = Regex("""^(habilita|activa|deshabilita|desactiva) (?:la )?extension (.+)$""")
     private val rxCoordina = Regex("""^(?:coordina|delega|reparte)[: ]+(.+)$""")
+    private val rxCierres = Regex("""(?:por que te cerraste|por que se cerro (?:la app|jarvis)|motivo del cierre|cierres|por que te cierras)""")
     private val rxEspecialistas = Regex("""(?:especialistas|tus especialistas|quienes son tus especialistas)""")
 
     /** `orig` conserva mayúsculas; `f` es el mismo texto sin tildes ni mayúsculas (mismo largo). */
@@ -302,6 +303,7 @@ object Nucleo {
             val p = Plugins.todos().firstOrNull { Parsers.fold(it.nombre) == nombre || it.id == nombre }
             return Reply(if (p != null && Plugins.habilitar(ctx, p.id, on)) "Extensión ${p.nombre} ${if (on) "activada" else "desactivada"}." else "No conozco esa extensión.")
         }
+        if (si(f, rxCierres)) return Reply(Cierres.resumen(ctx))
         if (si(f, rxEspecialistas)) return Reply("Mis especialistas:\n" + Agentes.todos().sortedByDescending { it.funcion.prioridad }.joinToString("\n") { "- ${it.funcion.etiqueta}: ${it.respaldo}" })
         rxCoordina.find(f)?.let { m ->
             val g = m.groups[1] ?: return null
@@ -494,6 +496,10 @@ object Pruebas {
             val investiga = Coordinador.elegir("investiga la fotosintesis")
             val nada = Coordinador.elegir("hola que tal")
             exige(calculo.firstOrNull() == Agentes.Funcion.ANALISTA && investiga.firstOrNull() == Agentes.Funcion.INVESTIGADOR && nada.isEmpty(), "$calculo $investiga $nada")
+        })
+        r.add(prueba("cierres: el motivo de Android se traduce a lenguaje claro") {
+            val m = Cierres.nombre(3); val c = Cierres.nombre(4); val x = Cierres.nombre(99)
+            exige(m.contains("MEMORIA") && c.contains("excepción") && x.contains("99"), "m=$m c=$c x=$x")
         })
         r.add(prueba("enrutador: una pregunta de contenido no es charla; el saludo sí") {
             val abs = Orquestador.esCharla("¿Cómo funcionan los frenos ABS?")

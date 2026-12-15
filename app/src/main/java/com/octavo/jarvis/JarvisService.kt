@@ -33,6 +33,8 @@ class JarvisService : Service() {
         }
     }
 
+    @Volatile private var reintentado = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -69,6 +71,7 @@ class JarvisService : Service() {
             } else {
                 startForeground(ID, n)
             }
+            reintentado = false
             return true
         } catch (e: Exception) {
             if (mic) {
@@ -76,7 +79,14 @@ class JarvisService : Service() {
                 foreground(false)
                 HandsFree.desactivar("No pude activar el micrófono en segundo plano.")
             } else {
-                stopSelf()
+                // No abandonar en silencio (sin servicio en primer plano Android cierra la app): constancia y un reintento
+                Bus.publicar("error.servicio", e.message ?: e.javaClass.simpleName)
+                if (!reintentado) {
+                    reintentado = true
+                    handler.postDelayed({ foreground(false) }, 1500L)
+                } else {
+                    stopSelf()
+                }
             }
             return false
         }
