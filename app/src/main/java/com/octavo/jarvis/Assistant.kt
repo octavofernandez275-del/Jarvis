@@ -224,7 +224,8 @@ object Assistant {
         Thread {
             try {
                 if (ocupado) return@Thread
-                Chat.stream(listOf("system" to systemPrompt()), 1, 0.0) { }
+                // con un mensaje de usuario: hay plantillas (Qwen) que rechazan una conversación que solo trae el sistema
+                Chat.stream(listOf("system" to systemPrompt(), "user" to "hola"), 1, 0.0) { }
             } catch (_: Exception) {
             }
         }.start()
@@ -771,6 +772,7 @@ object Assistant {
     private fun mostrarMedicion(motorMs: Long, esperaMs: Long, generacionMs: Long, tokens: Int) {
         val tps = if (generacionMs > 300) tokens * 1000f / generacionMs else 0f
         Nucleo.medicion(esperaMs, tps)
+        Medidor.anotar(app, "chat", esperaMs, motorMs + generacionMs)
         val motor = if (motorMs > 1000) " · motor %.0f s".format(motorMs / 1000f) else ""
         val tb = Ajustes.hilosLecturaEfectivos(app)
         val hilos = Ajustes.hilosEfectivos(app).toString() + (if (tb > 0) "/$tb" else "") +

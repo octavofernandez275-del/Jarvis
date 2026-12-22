@@ -195,6 +195,9 @@ object Commands {
         f = f.trim()
         if (f.isEmpty()) return null
 
+        if (f == "benchmark") return Reply("Empiezo la prueba: 6 preguntas, 2 pasadas. Tarda varios minutos; no me escribas hasta que avise.", despues = { Medidor.banco(ctx.applicationContext) })
+        if (f == "exportar mediciones") return Reply("Abro el menú para compartir las mediciones.", despues = { Medidor.compartir(ctx.applicationContext) })
+
         Regex("""^(?:borra|elimina)(?: el)? modelo (\S+)$""").find(f)?.let { m ->
             val antes = Ajustes.modeloElegido(ctx)
             val texto = Importador.borrar(ctx, m.groupValues[1])

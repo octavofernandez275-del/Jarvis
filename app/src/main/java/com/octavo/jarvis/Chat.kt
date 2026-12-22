@@ -107,6 +107,9 @@ object Chat {
     /** Tokens que el servidor tuvo que leer en la última respuesta, y cuántos reutilizó de su caché (diagnóstico de la lentitud). */
     @Volatile var ultimoPromptN = 0
     @Volatile var ultimoCacheN = 0
+    @Volatile var ultimoPromptMs = 0.0
+    @Volatile var ultimoGenN = 0
+    @Volatile var ultimoGenMs = 0.0
 
     private fun ejecutar(
         messages: List<Pair<String, String>>, maxTokens: Int, temperatura: Double,
@@ -115,6 +118,9 @@ object Chat {
         Hilos.maxima()                 // este hilo (el que espera y entrega la respuesta) con prioridad máxima
         ultimoPromptN = 0
         ultimoCacheN = 0
+        ultimoPromptMs = 0.0
+        ultimoGenN = 0
+        ultimoGenMs = 0.0
         Engine.reforzarPrioridad()     // y los del motor otra vez, por si crearon hilos nuevos
         val arr = JSONArray()
         recortar(messages).forEach { arr.put(JSONObject().put("role", it.first).put("content", it.second)) }
@@ -166,6 +172,9 @@ object Chat {
                     j.optJSONObject("timings")?.let { tm ->
                         ultimoPromptN = tm.optInt("prompt_n", 0)
                         ultimoCacheN = tm.optInt("cache_n", 0)
+                        ultimoPromptMs = tm.optDouble("prompt_ms", 0.0)
+                        ultimoGenN = tm.optInt("predicted_n", 0)
+                        ultimoGenMs = tm.optDouble("predicted_ms", 0.0)
                     }
                     val ch = j.optJSONArray("choices")?.optJSONObject(0) ?: continue
                     if (!ch.isNull("finish_reason")) fin = ch.optString("finish_reason")

@@ -14,8 +14,13 @@ jobs:
         include:
           - variante: A
             arm: ""
+            kleidi: "OFF"
           - variante: B
             arm: "armv8.2-a+dotprod+fp16"
+            kleidi: "OFF"
+          - variante: C   # experimental: kernels KleidiAI
+            arm: "armv8.2-a+dotprod+fp16"
+            kleidi: "ON"
     env:
       LLAMA_TAG: b13119
       LLAMA_SHA: d2640767401fd480bd939b18209b460b57a648a4
@@ -53,10 +58,10 @@ jobs:
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
             -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF \
-            -DGGML_CPU_ARM_ARCH="${{ matrix.arm }}" \
+            -DGGML_CPU_ARM_ARCH="${{ matrix.arm }}" -DGGML_CPU_KLEIDIAI=${{ matrix.kleidi }} \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=ON \
             -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384" 2>&1 | tee registros/cmake.log
-          if [ "${{ matrix.variante }}" = B ]; then grep -q "HAVE_DOTPROD - Success" registros/cmake.log; fi
+          if [ "${{ matrix.variante }}" != A ]; then grep -q "HAVE_DOTPROD - Success" registros/cmake.log; fi
           cmake --build build-llama --target llama-server -j"$(nproc)"
           mkdir -p app/src/main/jniLibs/arm64-v8a
           cp build-llama/bin/llama-server app/src/main/jniLibs/arm64-v8a/libllama_server.so
@@ -71,6 +76,14 @@ jobs:
           grep -q "versionName='1.3-${GITHUB_SHA::7}-${{ matrix.variante }}'" registros/apk-version.txt
           sha256sum "$APK" | tee registros/apk-sha256.txt
           echo "OK: el APK corresponde al commit ${GITHUB_SHA}" | tee -a registros/apk-version.txt
+      - name: Verificar instrucciones dentro del APK
+        run: |
+          set -eo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          unzip -p app/build/outputs/apk/debug/app-debug.apk lib/arm64-v8a/libllama_server.so > /tmp/motor.so
+          N=$("$NDK"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump -d /tmp/motor.so | grep -cE '\b(sdot|udot)\b' || true)
+          echo "variante ${{ matrix.variante }}: $N instrucciones sdot/udot en el APK" | tee registros/dotprod.txt
+          if [ "${{ matrix.variante }}" != A ]; then test "$N" -gt 0; fi
       - name: Subir registros
         if: always()
         uses: actions/upload-artifact@v4
