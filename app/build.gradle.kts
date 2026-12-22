@@ -6,21 +6,12 @@ plugins {
 android {
     namespace = "com.octavo.jarvis"
     compileSdk = 34
-    // Firma fija: el mismo debug.keystore del repositorio en cada compilación, para que cada APK se instale como ACTUALIZACIÓN
-    signingConfigs {
-        getByName("debug") {
-            storeFile = rootProject.file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
-    }
     defaultConfig {
         applicationId = "com.octavo.jarvis"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.2"
+        versionCode = 2
+        versionName = "2.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     compileOptions {
@@ -29,4 +20,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging { jniLibs { useLegacyPackaging = true } }
+}
+
+
+dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("androidx.core:core-ktx:1.13.1")
 }
