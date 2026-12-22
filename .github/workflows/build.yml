@@ -10,18 +10,11 @@ jobs:
     # Comparación ARM: mismo código y mismo llama.cpp; A = genérico, B = dotprod + fp16 (Unisoc T7200)
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         include:
-          - variante: A
-            arm: ""
-            kleidi: "OFF"
           - variante: B
             arm: "armv8.2-a+dotprod+fp16"
             kleidi: "OFF"
-          - variante: C   # experimental: kernels KleidiAI
-            arm: "armv8.2-a+dotprod+fp16"
-            kleidi: "ON"
     env:
       LLAMA_TAG: b13119
       LLAMA_SHA: d2640767401fd480bd939b18209b460b57a648a4

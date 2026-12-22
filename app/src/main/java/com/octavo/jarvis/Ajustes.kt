@@ -164,6 +164,16 @@ object Ajustes {
         pr.edit().putString("seg_dia", hoy()).putInt("seg_n", n).apply()
     }
 
+    /** Para el benchmark: devuelve lo elegido a mano (null = automático) y permite reponerlo. */
+    fun leerHilos(ctx: Context): Pair<Int?, Int?> = p(ctx).let { s ->
+        (if (s.contains("hilos")) s.getInt("hilos", 0) else null) to (if (s.contains("hilos_lectura")) s.getInt("hilos_lectura", 0) else null)
+    }
+    fun ponerHilos(ctx: Context, v: Pair<Int?, Int?>) {
+        val e = p(ctx).edit()
+        v.first.let { if (it == null) e.remove("hilos") else e.putInt("hilos", it) }
+        v.second.let { if (it == null) e.remove("hilos_lectura") else e.putInt("hilos_lectura", it) }
+        e.commit()
+    }
     fun fijarHilos(ctx: Context, n: Int) { p(ctx).edit().putInt("hilos", n).apply() }
     fun fijarHilosLectura(ctx: Context, n: Int) { p(ctx).edit().putInt("hilos_lectura", n).apply() }
 }

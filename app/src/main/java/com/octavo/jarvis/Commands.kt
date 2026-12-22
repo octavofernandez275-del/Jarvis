@@ -196,6 +196,7 @@ object Commands {
         if (f.isEmpty()) return null
 
         if (f == "benchmark") return Reply("Empiezo la prueba: 6 preguntas, 2 pasadas. Tarda varios minutos; no me escribas hasta que avise.", despues = { Medidor.banco(ctx.applicationContext) })
+        if (f == "benchmark hilos") return Reply("Pruebo 4 repartos de hilos. Son unos 15 minutos; deja la app abierta y no me escribas.", despues = { Medidor.bancoHilos(ctx.applicationContext) })
         if (f == "exportar mediciones") return Reply("Abro el menú para compartir las mediciones.", despues = { Medidor.compartir(ctx.applicationContext) })
 
         Regex("""^(?:borra|elimina)(?: el)? modelo (\S+)$""").find(f)?.let { m ->

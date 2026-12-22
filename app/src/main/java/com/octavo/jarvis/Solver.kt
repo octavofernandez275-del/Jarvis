@@ -20,11 +20,24 @@ object Solver {
         val t = Calculo.limpiarMiles(f.trim()).trimEnd('?', '.', '!', ' ')
         if (t.length < 4) return null
         return try {
-            reglaDeTres(t) ?: ecuacion(t) ?: sistema(t) ?: porcentajes(t) ?: interes(t) ?: geometria(t) ?: movimiento(t) ?:
+            descuento(t) ?: reglaDeTres(t) ?: ecuacion(t) ?: sistema(t) ?: porcentajes(t) ?: interes(t) ?: geometria(t) ?: movimiento(t) ?:
                 promedio(t) ?: unidades(t) ?: fechas(t) ?: numeros(t)
         } catch (e: Exception) {
             null
         }
+    }
+
+    // ---------------- Precio con descuento ----------------
+    private val rxDescuento = Regex("""^(?:si )?(?:un |una |el |la )?\w+ (?:cuesta|vale) \$? ?(\d+(?:[.,]\d{1,2})?) (?:pesos )?y tiene (?:un )?(?:descuento del? (\d{1,2}(?:[.,]\d+)?) ?%|(\d{1,2}(?:[.,]\d+)?) ?% de descuento)[.,]? ?[¿]?(?:cuanto se descuenta y cual es el precio final|cual es el precio final|cuanto se paga|cuanto queda)(?:[?]? ?comprueba(?: el resultado)?)?$""")
+
+    /** Solo la forma simple (un precio y un porcentaje). Cualquier otro dato la deja para el modelo. */
+    private fun descuento(t: String): String? {
+        val m = rxDescuento.find(Parsers.fold(t)) ?: return null
+        val precio = m.groupValues[1].replace(',', '.').toBigDecimal()
+        val pct = m.groupValues[2].ifEmpty { m.groupValues[3] }.replace(',', '.').toBigDecimal()
+        val rebaja = precio.multiply(pct).movePointLeft(2)
+        fun n(v: java.math.BigDecimal) = java.text.DecimalFormat("#,##0.##", java.text.DecimalFormatSymbols(java.util.Locale("es", "AR"))).format(v)
+        return "Se descuentan $${n(rebaja)} y el precio final es $${n(precio - rebaja)}. Comprobación: $${n(precio - rebaja)} + $${n(rebaja)} = $${n(precio)}."
     }
 
     // ---------------- Regla de tres ----------------

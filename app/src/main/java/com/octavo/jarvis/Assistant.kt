@@ -220,13 +220,24 @@ object Assistant {
      * Precalentamiento: manda el prompt del sistema con 1 solo token de respuesta, así llama-server deja ese prefijo
      * ya procesado en su caché y la primera pregunta real no lo lee de cero. Si hay una respuesta en curso, no hace nada.
      */
+    @Volatile var calentando = false
+        private set
+
     private fun calentarMotor() {
+        calentando = true
         Thread {
             try {
                 if (ocupado) return@Thread
+                estado("Preparando el modelo…")
+                val inicio = SystemClock.elapsedRealtime()
                 // con un mensaje de usuario: hay plantillas (Qwen) que rechazan una conversación que solo trae el sistema
                 Chat.stream(listOf("system" to systemPrompt(), "user" to "hola"), 1, 0.0) { }
-            } catch (_: Exception) {
+                Medidor.anotar(app, "calentamiento", 0, SystemClock.elapsedRealtime() - inicio)
+                estado("Jarvis listo")
+            } catch (e: Exception) {
+                estado("Jarvis listo (sin preparar: ${e.message})")
+            } finally {
+                calentando = false
             }
         }.start()
     }

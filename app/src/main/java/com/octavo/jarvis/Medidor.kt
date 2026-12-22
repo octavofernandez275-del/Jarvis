@@ -81,6 +81,46 @@ object Medidor {
         }.start()
     }
 
+    /** Prueba 4 repartos (generar/leer) con 3 preguntas y repone tu ajuste. */
+    fun bancoHilos(ctx: Context) {
+        if (corriendo) return
+        corriendo = true
+        Thread {
+            val antes = Ajustes.leerHilos(ctx)
+            val mensaje = try {
+                SystemClock.sleep(3000)
+                for ((gen, lec) in listOf(2 to 2, 2 to 6, 4 to 6, 6 to 6)) {
+                    Ajustes.ponerHilos(ctx, gen to lec)
+                    SystemClock.sleep(60_000)          // enfriar entre repartos
+                    Assistant.recargarModelo()
+                    SystemClock.sleep(3000)
+                    val limite = SystemClock.elapsedRealtime() + 240_000
+                    while (!Assistant.listo || Assistant.calentando) {
+                        check(SystemClock.elapsedRealtime() < limite) { "el motor no arrancó" }
+                        SystemClock.sleep(1000)
+                    }
+                    for ((nombre, pregunta) in listOf(PREGUNTAS[0], PREGUNTAS[1], PREGUNTAS[4])) {
+                        Assistant.estado("Hilos $gen/$lec: $nombre")
+                        val inicio = SystemClock.elapsedRealtime()
+                        var primero = 0L
+                        Chat.stream(listOf("system" to "[${System.nanoTime()}] Eres un asistente. Responde en español.", "user" to pregunta), 96, 0.0) {
+                            if (primero == 0L) primero = SystemClock.elapsedRealtime() - inicio
+                        }
+                        anotar(ctx, "hilos$gen-$lec-$nombre", primero, SystemClock.elapsedRealtime() - inicio)
+                    }
+                }
+                "Prueba de hilos terminada. Di «exportar mediciones»."
+            } catch (e: Exception) {
+                "La prueba de hilos se cortó: ${e.message}"
+            } finally {
+                Ajustes.ponerHilos(ctx, antes)
+                corriendo = false
+            }
+            Assistant.avisar(mensaje)
+            Assistant.recargarModelo()
+        }.start()
+    }
+
     fun compartir(ctx: Context) {
         val f = archivo(ctx)
         if (!f.exists()) { Assistant.toast("Todavía no hay mediciones."); return }
