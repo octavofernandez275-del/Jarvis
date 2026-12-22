@@ -10,6 +10,9 @@ object Verificar {
     private val rx = Regex("""(?<![\w.,])($N(?:\s*[+\-−×*/÷^]\s*$N)+)\s*=\s*(\d+(?:[.,]\d+)?)""")
     private val rxMiles = Regex("""\d[.,]\d{3}(?!\d)""")
 
+    private val rxResultadoMiles = Regex("""\d{1,3}(?:\.\d{3})+""")
+    private fun conPuntos(v: Long): String = v.toString().reversed().chunked(3).joinToString(".").reversed()
+
     private class Fallo(val texto: String, val rango: IntRange, val correcto: String)
 
     private fun num(s: String) = s.replace(',', '.').toDouble()
@@ -20,16 +23,20 @@ object Verificar {
             // «-3 + 5 = 2» o «2 × 3 + 4 = 10» cortado: si antes hay un operador, la cuenta no empieza aquí
             val antes = texto.substring(0, m.range.first).trimEnd()
             if (antes.isNotEmpty() && antes.last() in "+-−×*/÷^(=") continue
-            if (rxMiles.containsMatchIn(m.value)) continue      // «1.200 + 300»: el punto es de miles, no decimal
             val izq = m.groupValues[1]
+            if (rxMiles.containsMatchIn(izq)) continue          // «1.200 + 300»: en el enunciado el punto es ambiguo, no se toca
             val expr = izq.replace(" ", "").replace('−', '-').replace('×', '*').replace('÷', '/').replace(',', '.')
             val real = try { Calculo.evaluar(expr) } catch (e: Exception) { continue }
             if (real.isNaN() || real.isInfinite()) continue
             val dado = m.groupValues[2]
             val decimales = dado.substringAfter('.', dado.substringAfter(',', "")).length
             val tolerancia = 0.5 * Math.pow(10.0, -decimales.toDouble()) + 1e-9
-            if (Math.abs(real - num(dado)) > tolerancia) {
-                val bien = Calculo.formato(real)
+            // «288.563»: puede ser miles (288563) o decimal; se acepta si cualquiera de las dos lecturas coincide con la cuenta
+            val conMiles = rxResultadoMiles.matches(dado)
+            val lecturas = if (conMiles) listOf(num(dado.replace(".", "")), num(dado)) else listOf(num(dado))
+            val tol = if (conMiles) 0.5 else tolerancia
+            if (lecturas.none { Math.abs(real - it) <= tol }) {
+                val bien = if (conMiles && real == Math.floor(real) && Math.abs(real) >= 1000) conPuntos(real.toLong()) else Calculo.formato(real)
                 out.add(Fallo("${izq.trim()} = $bien", m.groups[2]!!.range, bien))
             }
         }

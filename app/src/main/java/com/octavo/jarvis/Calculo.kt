@@ -42,11 +42,53 @@ object Calculo {
         return "El resultado es ${formato(v)}."
     }
 
+    // ---------- Descuentos y recargos («descuento del 18% sobre $85.000») ----------
+
+    private const val NUM = """\d+(?:[.,]\d+)?"""
+    private const val BASE = """(?:un |una |el |la )?(?:(?:precio|valor|producto|articulo|monto|total)\s+(?:de\s+)?)?\$?\s*($NUM)"""
+    private val rxDescA = Regex("""(?:descuento|rebaja|dto)\s+(?:de\s+|del\s+)?($NUM)\s*(?:%|por ciento)\s+(?:sobre|a|en|de|para)\s+$BASE""")
+    private val rxRecA = Regex("""(aumento|incremento|recargo|iva|interes|impuesto)\s+(?:de\s+|del\s+)?($NUM)\s*(?:%|por ciento)\s+(?:sobre|a|en|de|para)\s+$BASE""")
+    private val rxPctB = Regex("""($NUM)\s*(?:%|por ciento)\s+de\s+(descuento|rebaja|aumento|recargo|iva|interes)""")
+    private val rxBaseB = Regex("""(?:cuesta|cuestan|vale|valen|precio de|precio es|precio)\s+\$?\s*($NUM)""")
+
+    private fun dinero(v: Double): String {
+        val r = Math.round(Math.abs(v) * 100) / 100.0
+        val ent = Math.floor(r).toLong()
+        val dec = Math.round((r - ent) * 100).toInt()
+        val miles = ent.toString().reversed().chunked(3).joinToString(".").reversed()
+        return "$" + (if (v < 0) "-" else "") + miles + (if (dec > 0) "," + "%02d".format(dec) else "")
+    }
+
+    private fun comercial(t: String): String? {
+        val pct: Double; val base: Double; val tipo: String
+        val a = rxDescA.find(t)
+        val r = if (a == null) rxRecA.find(t) else null
+        val b = if (a == null && r == null) rxPctB.find(t) else null
+        when {
+            a != null -> { tipo = "descuento"; pct = a.groupValues[1].replace(',', '.').toDouble(); base = a.groupValues[2].replace(',', '.').toDouble() }
+            r != null -> { tipo = r.groupValues[1]; pct = r.groupValues[2].replace(',', '.').toDouble(); base = r.groupValues[3].replace(',', '.').toDouble() }
+            b != null -> {
+                val bb = rxBaseB.find(t) ?: return null
+                tipo = if (b.groupValues[2] == "rebaja") "descuento" else b.groupValues[2]
+                pct = b.groupValues[1].replace(',', '.').toDouble(); base = bb.groupValues[1].replace(',', '.').toDouble()
+            }
+            else -> return null
+        }
+        val monto = base * pct / 100.0
+        ultimo = if (tipo == "descuento") base - monto else base + monto
+        ultimoMs = System.currentTimeMillis()
+        return if (tipo == "descuento") "El descuento es ${dinero(monto)} y el precio final queda en ${dinero(base - monto)}."
+        else "El $tipo es ${dinero(monto)} y el total queda en ${dinero(base + monto)}."
+    }
+
     fun resolver(f: String): String? {
         var t = limpiarMiles(f.trim()).trimEnd('?', '.', ' ')
+        t = t.replace('×', '*').replace('÷', '/').replace('−', '-').replace("$", "")     // los símbolos que escribe el teclado y la voz
         seguimiento(t)?.let { return it }
+        comercial(t)?.let { return it }
         val conPrefijo = rxPrefijo.containsMatchIn(t)
         t = rxPrefijo.replace(t, "").trim()
+        if (conPrefijo) t = t.replace(Regex("""(?<=\d)\s*x\s*(?=\d)"""), "*")      // «347x829» solo si piden la cuenta (si no, podría ser «1920x1080»)
         t = t.replace(Regex("""^(?:el|la)\s+"""), "")     // «el 15% de 2300»
         if (t.isEmpty() || t.none { it.isDigit() }) return null
         // Porcentajes y palabras -> símbolos
