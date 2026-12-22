@@ -10,6 +10,7 @@ jobs:
     # Comparación ARM: mismo código y mismo llama.cpp; A = genérico, B = dotprod + fp16 (Unisoc T7200)
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - variante: A
