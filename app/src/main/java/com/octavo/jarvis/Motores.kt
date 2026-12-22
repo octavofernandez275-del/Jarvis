@@ -20,17 +20,15 @@ object Motores {
         BUSQUEDA(8003, "búsqueda")
     }
 
-    private class Ficha(val nombre: String, val url: String, val archivo: String)
+    private class Ficha(val nombre: String, val archivo: String)
 
     private val fichas = mapOf(
         Rol.CHARLA to Ficha(
             "Gemma 3 1B (charla)",
-            "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf",
             "modelo_charla.gguf"
         ),
         Rol.BUSQUEDA to Ficha(
             "Lucy 1.7B (búsqueda)",
-            "https://huggingface.co/Menlo/Lucy-128k-gguf/resolve/main/lucy_128k-Q4_K_M.gguf",
             "modelo_busqueda.gguf"
         )
     )
@@ -58,22 +56,11 @@ object Motores {
 
     fun instalado(ctx: Context, rol: Rol): Boolean = Engine.archivoValido(archivo(ctx, rol))
 
-    /** Descarga los modelos que falten. Devuelve null si todo quedó listo, o el motivo del fallo. */
-    fun instalar(ctx: Context, estado: (String) -> Unit): String? {
-        for (rol in Rol.values()) {
-            val ficha = fichas.getValue(rol)
-            val f = archivo(ctx, rol)
-            if (Engine.archivoValido(f)) continue
-            estado("Descargando ${ficha.nombre}… 0 %")
-            f.parentFile?.mkdirs()
-            val ok = try {
-                Engine.descargarA(ficha.url, f) { p -> estado("Descargando ${ficha.nombre}… $p %") }
-            } catch (e: Exception) {
-                false
-            }
-            if (!ok) return "No pude descargar ${ficha.nombre}. Revisa tu internet y vuelve a decir «activa multimodelo»."
-        }
-        return null
+    /** Ya no descarga nada: devuelve null si los especialistas están en el teléfono, o el motivo si faltan. */
+    fun instalar(ctx: Context): String? {
+        val faltan = Rol.values().filter { !instalado(ctx, it) }
+        return if (faltan.isEmpty()) null
+        else "Faltan los modelos de ${faltan.joinToString(" y ") { it.etiqueta }}. No descargo modelos: por ahora sigo con el central."
     }
 
     private fun saludable(rol: Rol): Boolean = try {

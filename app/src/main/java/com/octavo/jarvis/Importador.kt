@@ -127,7 +127,7 @@ object Importador {
             if (!parte.renameTo(destino)) throw java.io.IOException("no pude guardar el modelo")
             File(destino.path + ".ok").writeText(destino.length().toString())
             File(destino.path + ".sha256").writeText(esperado)
-            return "Importé $id (${info.arquitectura}). Para usarlo di «usa modelo $id»."
+            return "Importé $id (${info.arquitectura}). Para usarlo, toca «Usar»."
         } finally {
             parte.delete()
         }

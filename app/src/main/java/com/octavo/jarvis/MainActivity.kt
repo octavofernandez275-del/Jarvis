@@ -173,7 +173,7 @@ class MainActivity : Activity(), Assistant.Ui {
         Tema.pestana(tareasBtn, ReactorView.AZUL)
         Tema.pestana(boxeoBtn, ReactorView.ROJO)
         Tema.pestana(modeloBtn, ReactorView.AZUL)
-        modeloBtn.setOnClickListener { importarModelo() }
+        modeloBtn.setOnClickListener { startActivity(Intent(this, ModelosActivity::class.java)) }
         boxeoBtn.setOnClickListener { val r = Boxeo.abrir(this); r.despues?.invoke() ?: Toast.makeText(this, r.texto, Toast.LENGTH_LONG).show() }
 
         val root = LinearLayout(this).apply {
@@ -518,32 +518,6 @@ class MainActivity : Activity(), Assistant.Ui {
         }
     }
 
-    /** Selector de archivos de Android. Con una importación en curso, el mismo botón permite cancelarla. */
-    private fun importarModelo() {
-        if (Importador.enCurso) {
-            android.app.AlertDialog.Builder(this).setMessage("¿Cancelar la importación en curso?")
-                .setPositiveButton("Cancelar importación") { _, _ -> Importador.cancelar() }
-                .setNegativeButton("Seguir", null).show()
-            return
-        }
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-        try {
-            startActivityForResult(i, REQ_GGUF)
-        } catch (_: android.content.ActivityNotFoundException) {
-            Assistant.toast("No encontré un selector de archivos.")
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        val uri = data?.data
-        if (requestCode != REQ_GGUF || resultCode != RESULT_OK || uri == null) return
-        Importador.importar(this, uri, { Assistant.estado(it) }) { mensaje ->
-            Assistant.avisar(mensaje)
-            Assistant.estado(if (Assistant.listo) "Jarvis listo" else mensaje)
-        }
-    }
-
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val ok = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
@@ -615,7 +589,6 @@ class MainActivity : Activity(), Assistant.Ui {
     private companion object {
         const val REQ_MIC = 1
         const val REQ_CONTACTOS = 2
-        const val REQ_GGUF = 41
         const val REQ_MIC_MANOS_LIBRES = 3
         const val REQ_NOTIF = 4
         const val SISTEMA = 0

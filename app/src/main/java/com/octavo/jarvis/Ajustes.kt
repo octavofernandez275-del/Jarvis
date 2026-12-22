@@ -80,6 +80,8 @@ object Ajustes {
     /** Contexto fijado a mano (0 = automático según la RAM). */
     /** Modelo de lenguaje elegido: id del catálogo ("pequeno", "mediano", "grande") o una dirección de descarga. */
     fun modeloElegido(ctx: Context): String = p(ctx).getString("modelo", "pequeno") ?: "pequeno"
+    fun modeloBueno(ctx: Context): String = p(ctx).getString("modelo_ok", "") ?: ""
+    fun fijarModeloBueno(ctx: Context, v: String) { p(ctx).edit().putString("modelo_ok", v).apply() }
     fun fijarModelo(ctx: Context, v: String) { p(ctx).edit().putString("modelo", v).apply() }
     fun contextoManual(ctx: Context): Int = p(ctx).getInt("contexto_manual", 0)
     fun fijarContextoManual(ctx: Context, v: Int) { p(ctx).edit().putInt("contexto_manual", v).apply() }

@@ -181,14 +181,8 @@ object Assistant {
             EngineManager.retener()   // que no se apague mientras carga
             try {
                 estado("Revisando el modelo…")
-                var ok = try { Engine.download(app) { estado("Descargando ${Engine.modeloActual(app).nombre}… $it %") } } catch (e: Exception) { false }
-                if (!ok && Engine.modeloActual(app).id != "pequeno") {      // el modelo grande falló: se vuelve al de siempre
-                    Ajustes.fijarModelo(app, "pequeno")
-                    estado("No pude bajar el modelo elegido. Vuelvo al modelo pequeño…")
-                    ok = Engine.download(app) { estado("Descargando modelo… $it %") }
-                }
-                if (!ok) {
-                    estado("No se pudo descargar el modelo. Revisa tu internet y reabre la app.")
+                if (!Engine.archivoValido(Engine.modelFile(app))) {
+                    estado("Sin modelo activo. Toca 📥 Modelo para importar o elegir uno.")
                     return@Thread
                 }
                 modeloListo = true
@@ -196,19 +190,22 @@ object Assistant {
                 Thread.sleep(600)                 // deja que la pantalla termine de dibujarse antes de la carga pesada
                 if (EngineManager.asegurar(app) { estado("Cargando el motor… ya puedes escribir, respondo apenas termine") }) {
                     listo = true
+                    Ajustes.fijarModeloBueno(app, Ajustes.modeloElegido(app))
                     estado("Jarvis listo")
                     calentarMotor()
-                } else if (Engine.modeloActual(app).id.startsWith("imp-")) {   // el importado no cargó: se vuelve al de siempre
-                    avisar("No pude cargar ${Engine.modeloActual(app).id}. Vuelvo al modelo pequeño.\n" + Engine.lastLog().takeLast(400))
-                    Engine.stop()
-                    Ajustes.fijarModelo(app, "pequeno")
-                    if (Engine.download(app) { estado("Descargando modelo… $it %") } && EngineManager.asegurar(app) { estado(it) }) {
-                        listo = true
-                        estado("Jarvis listo")
-                        calentarMotor()
-                    } else estado("El motor no arrancó:\n" + Engine.lastLog())
                 } else {
-                    estado("El motor no arrancó:\n" + Engine.lastLog())
+                    val fallido = Ajustes.modeloElegido(app)
+                    val anterior = Ajustes.modeloBueno(app)
+                    val log = Engine.lastLog()
+                    Engine.stop()
+                    if (anterior.isNotEmpty() && anterior != fallido) {
+                        Ajustes.fijarModelo(app, anterior)
+                        if (Engine.archivoValido(Engine.modelFile(app)) && EngineManager.asegurar(app) { estado(it) }) {
+                            listo = true
+                            estado("Jarvis listo")
+                            avisar("Ese modelo no cargó. Volví a ${Engine.modeloActual(app).nombre}.\n" + log.takeLast(400))
+                        } else estado("El motor no arrancó:\n" + Engine.lastLog())
+                    } else estado("El motor no arrancó:\n$log")
                 }
             } catch (e: Exception) {
                 estado("Error: ${e.message}\n" + Engine.lastLog())
@@ -256,7 +253,7 @@ object Assistant {
     /** Modo multimodelo: descarga (si faltan) los modelos de charla y búsqueda y deja todo listo. */
     fun instalarMotores() {
         Thread {
-            val problema = Motores.instalar(app) { s -> estado(s) }
+            val problema = Motores.instalar(app)
             if (problema == null) {
                 if (listo) estado("Jarvis listo")
                 emitir("\nJarvis: Modo multimodelo listo. Yo coordino; la charla y las búsquedas las llevan sus especialistas.\n")

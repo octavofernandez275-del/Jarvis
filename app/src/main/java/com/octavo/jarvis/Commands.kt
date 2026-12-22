@@ -59,7 +59,7 @@ object Commands {
     private val rxMemoriaAuto = Regex("""^(?:(activa|enciende|prende) (?:el )?aprendizaje(?: automatico| solo)?|(desactiva|apaga) (?:el )?aprendizaje(?: automatico| solo)?|(aprende|no aprendas) (?:cosas )?solo)$""")
     private val rxRespaldo = Regex("""^(?:respalda|respaldar|exporta|exportar|guarda una copia de|haz (?:un )?respaldo de) (?:la |mi |tu )?memoria$""")
     private val rxRestaura = Regex("""^(?:restaura|restaurar|importa|importar|recupera) (?:la |mi |tu )?memoria(?: desde el portapapeles)?$""")
-    private val rxModeloCambiar = Regex("""^(?:usa|pon|cambia a|cambia al|activa|quiero)(?: el)? modelo (pequeno|ligero|mediano|grande|actual|imp-[a-z0-9-]+|https?://\S+)$""")
+    private val rxModeloCambiar = Regex("""^(?:usa|pon|cambia a|cambia al|activa|quiero)(?: el)? modelo (pequeno|ligero|mediano|grande|actual|imp-[a-z0-9-]+)$""")
     private val rxModeloInfo = Regex("""^(?:que|cual) modelo (?:usas|tienes|estas usando)$|^(?:lista|dime|muestra)(?: los| mis)? modelos$|^que modelos (?:hay|tienes|puedo usar)$""")
     private val rxBoxeo = Regex("""^(?:abre|abrir|inicia|iniciar|pon|juega|jugar|quiero jugar|vamos a jugar)(?: al| el| a| un)?(?: juego de)? (?:boxeo|box|jarvis boxeo|jarvis boxing)$|^(?:boxeo|jarvis boxeo)$""")
     private val rxContexto = Regex("""^(?:usa |pon |ajusta )?(?:el )?contexto(?: a| en| de)? (\d{4,6}|automatico|auto)$|^(?:cuanto|que) contexto (?:usas|tienes)$""")
@@ -517,23 +517,18 @@ object Commands {
             val act = Engine.modeloActual(ctx)
             val ram = "%.1f".format(Engine.ramGb(ctx))
             return Reply("Uso: ${act.nombre}. Tu teléfono tiene $ram GB de RAM.\n" +
-                Engine.CATALOGO.joinToString("\n") { "• «usa modelo ${it.id}»: ${it.nombre}, ~${it.gb} GB de descarga, pide ${it.ramMinGb} GB de RAM" } +
-                Importador.lista(ctx).joinToString("") { "\n• «usa modelo $it»: importado («borra modelo $it» para quitarlo)" } +
-                "\nTambién puedes importar un .gguf con el botón 📥 o decir «usa modelo https://…archivo.gguf».")
+                "Toca 📥 Modelo para importar, elegir o borrar modelos.")
         }
         rxModeloCambiar.find(f)?.let { m ->
             var clave = m.groupValues[1]
-            if (clave.startsWith("http")) clave = orig.substring(m.groups[1]!!.range.first, m.groups[1]!!.range.last + 1)
             if (clave == "actual") return Reply("Uso ${Engine.modeloActual(ctx).nombre}.")
             if (clave.startsWith("imp-") && clave !in Importador.lista(ctx)) return Reply("No tengo un modelo importado llamado $clave. Di «qué modelos tienes».")
             val nuevo = Engine.resolver(clave)
-            if (Engine.modeloActual(ctx).let { it.id == nuevo.id && it.url == nuevo.url }) return Reply("Ya uso ${nuevo.nombre}.")
+            if (Engine.modeloActual(ctx).let { it.id == nuevo.id }) return Reply("Ya uso ${nuevo.nombre}.")
+            if (!Engine.archivoValido(java.io.File(Engine.modelFile(ctx).parentFile, nuevo.archivo)))
+                return Reply("Ese modelo no está en el teléfono. Impórtalo con 📥 Modelo.")
             Ajustes.fijarModelo(ctx, clave)
-            val ram = Engine.ramGb(ctx)
-            val aviso = if (nuevo.ramMinGb > 0 && ram < nuevo.ramMinGb)
-                "\n⚠️ Tu teléfono tiene %.1f GB de RAM y este modelo pide ${nuevo.ramMinGb}: puede ir muy lento o cerrarse. Si pasa, di «usa modelo pequeno».".format(ram) else ""
-            val peso = if (nuevo.gb > 0) " Se descargan ~${nuevo.gb} GB, mejor con Wi-Fi." else ""
-            return Reply("Listo: cambio a ${nuevo.nombre}.$peso ${if (clave.startsWith("imp-")) "Lo cargo ahora; si no arranca, vuelvo al modelo pequeño." else "Lo descargo si hace falta y lo cargo ahora, sin cerrar la app. Si falla la descarga, vuelvo solo al modelo pequeño."}$aviso",
+            return Reply("Cambio a ${nuevo.nombre} y lo cargo ahora.",
                 despues = { Assistant.recargarModelo() })
         }
         if (rxRespaldo.matches(f)) {
@@ -568,9 +563,9 @@ object Commands {
             val bu = Motores.instalado(ctx, Motores.Rol.BUSQUEDA)
             return Reply(
                 if (!on) "El modo multimodelo está desactivado. Diga «activa multimodelo» para encenderlo."
-                else "El modo multimodelo está activado. Modelo de charla: ${if (ch) "instalado" else "falta descargarlo"}. " +
-                    "Modelo de búsqueda: ${if (bu) "instalado" else "falta descargarlo"}." +
-                    (if (ch && bu) "" else " Diga «activa multimodelo» para descargar lo que falta.")
+                else "El modo multimodelo está activado. Modelo de charla: ${if (ch) "instalado" else "falta"}. " +
+                    "Modelo de búsqueda: ${if (bu) "instalado" else "falta"}." +
+                    (if (ch && bu) "" else " Los que faltan no se descargan.")
             )
         }
         rxDebate.find(f)?.let { m ->

@@ -37,25 +37,23 @@ object Engine {
         }
         return contexto
     }
-    const val MODEL_URL =
-        "https://huggingface.co/Repasar-Labs/qwen3.5-2b-gguf/resolve/main/Qwen3.5-2B-Q4_K_M.gguf"
     private const val MODEL_NAME = "modelo.gguf"
 
     /** Modelos que se pueden elegir. El pequeño es el de siempre; los grandes responden mejor pero piden más RAM y tardan más. */
     class Modelo(val id: String, val nombre: String, val url: String, val archivo: String, val gb: Double, val ramMinGb: Double)
 
     val CATALOGO = listOf(
-        Modelo("pequeno", "Qwen3.5 2B (el de siempre, rápido)", MODEL_URL, MODEL_NAME, 1.3, 3.0),
-        Modelo("ligero", "Qwen3.5 0.8B (ligero, el más rápido)", "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf", "modelo_08b.gguf", 0.55, 2.0),
-        Modelo("mediano", "Qwen3 4B (más listo)", "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf", "modelo_4b.gguf", 2.5, 5.5),
-        Modelo("grande", "Qwen3 8B (el más listo, más lento)", "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf", "modelo_8b.gguf", 5.0, 7.5),
+        Modelo("pequeno", "Qwen3.5 2B (el de siempre, rápido)", "", MODEL_NAME, 1.3, 3.0),
+        Modelo("ligero", "Qwen3.5 0.8B (ligero, el más rápido)", "", "modelo_08b.gguf", 0.55, 2.0),
+        Modelo("mediano", "Qwen3 4B (más listo)", "", "modelo_4b.gguf", 2.5, 5.5),
+        Modelo("grande", "Qwen3 8B (el más listo, más lento)", "", "modelo_8b.gguf", 5.0, 7.5),
     )
 
-    /** clave = id del catálogo o una dirección https://….gguf (cada una tiene su propio archivo, nunca se mezclan). */
+    /** clave = modelo de siempre, importado (imp-…) u otro archivo de la carpeta (archivo:…). */
     fun resolver(clave: String): Modelo =
         CATALOGO.firstOrNull { it.id == clave }
-            ?: if (clave.startsWith("http")) Modelo("custom", "Modelo personalizado", clave, "modelo_" + Integer.toHexString(clave.hashCode()) + ".gguf", 0.0, 0.0)
-            else if (clave.startsWith("imp-")) Modelo(clave, clave, "", "$clave.gguf", 0.0, 0.0)   // importado del teléfono
+            ?: if (clave.startsWith("imp-")) Modelo(clave, clave, "", "$clave.gguf", 0.0, 0.0)   // importado del teléfono
+            else if (clave.startsWith("archivo:")) clave.removePrefix("archivo:").let { Modelo(clave, it, "", "$it.gguf", 0.0, 0.0) }
             else CATALOGO[0]
 
     fun modeloActual(ctx: Context): Modelo = resolver(Ajustes.modeloElegido(ctx))
@@ -111,53 +109,8 @@ object Engine {
         return s.readText().trim().toLongOrNull() == f.length()
     }
 
-    /** Descarga con reanudación. Devuelve true si el modelo queda listo. */
-    fun download(ctx: Context, onProgress: (Int) -> Unit): Boolean =
-        descargarA(modeloActual(ctx).url, modelFile(ctx), onProgress)
-
     /** True si el archivo es un modelo GGUF completo (lo usan los motores especialistas). */
     fun archivoValido(f: File): Boolean = modeloValido(f)
-
-    /** Descarga con reanudación de cualquier modelo a un archivo concreto. */
-    fun descargarA(url: String, f: File, onProgress: (Int) -> Unit): Boolean {
-        if (modeloValido(f)) return true
-        if (f.exists()) { f.delete(); sello(f).delete() }   // dañado o incompleto: se descarga de nuevo
-        f.parentFile?.mkdirs()
-        val part = File(f.path + ".part")
-        val have = if (part.exists()) part.length() else 0L
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.instanceFollowRedirects = true
-        c.connectTimeout = 15000
-        c.readTimeout = 30000
-        if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
-        c.connect()
-        val code = c.responseCode
-        if (code != 200 && code != 206) return false
-        val resumed = code == 206
-        val base = if (resumed) have else 0L
-        val total = base + c.contentLengthLong
-        var done = base
-        var lastPct = -1
-        FileOutputStream(part, resumed).use { out ->
-            c.inputStream.use { input ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    done += n
-                    val pct = if (total > 0) (done * 100 / total).toInt() else 0
-                    if (pct != lastPct) { lastPct = pct; onProgress(pct) }
-                }
-            }
-        }
-        // Si la conexión se cortó sin error, el .part queda guardado para reanudar la próxima vez
-        if (total > 0 && done < total) return false
-        if (!esGguf(part)) { part.delete(); return false }
-        if (!part.renameTo(f)) return false
-        sello(f).writeText(f.length().toString())
-        return true
-    }
 
     /** True si la RAM disponible supera con holgura el modelo + el caché de contexto (se deja >= 1.5 GB libre). */
     private fun ramHolgada(ctx: Context): Boolean = try {
