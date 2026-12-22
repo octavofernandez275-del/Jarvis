@@ -65,6 +65,10 @@ object Chat {
         return sb.toString().trim()
     }
 
+    /** Respuesta del central con tope REAL de tokens (precalentamiento y benchmark). En stream(), el central ignora maxTokens. */
+    fun corto(messages: List<Pair<String, String>>, tope: Int, onToken: (String) -> Unit = {}): Unit =
+        ejecutar(messages, tope, 0.0, null, false, Perfil(Engine.PORT, tope, false), {}, onToken)
+
     fun stream(messages: List<Pair<String, String>>, maxTokens: Int, temperatura: Double, onToken: (String) -> Unit): Unit =
         stream(messages, maxTokens, temperatura, null, onToken)
 

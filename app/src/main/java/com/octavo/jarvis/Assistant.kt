@@ -231,7 +231,7 @@ object Assistant {
                 estado("Preparando el modelo…")
                 val inicio = SystemClock.elapsedRealtime()
                 // con un mensaje de usuario: hay plantillas (Qwen) que rechazan una conversación que solo trae el sistema
-                Chat.stream(listOf("system" to systemPrompt(), "user" to "hola"), 1, 0.0) { }
+                Chat.corto(listOf("system" to systemPrompt(), "user" to "hola"), 1)
                 Medidor.anotar(app, "calentamiento", 0, SystemClock.elapsedRealtime() - inicio)
                 estado("Jarvis listo")
             } catch (e: Exception) {

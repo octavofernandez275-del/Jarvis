@@ -64,7 +64,7 @@ object Medidor {
                         Assistant.estado("Benchmark: $nombre, pasada $pasada")
                         val inicio = SystemClock.elapsedRealtime()
                         var primero = 0L
-                        Chat.stream(listOf("system" to sistema, "user" to pregunta), if (nombre == "larga") 256 else 96, 0.0) {
+                        Chat.corto(listOf("system" to sistema, "user" to pregunta), if (nombre == "larga") 256 else 96) {
                             if (primero == 0L) primero = SystemClock.elapsedRealtime() - inicio
                         }
                         anotar(ctx, "$nombre-p$pasada", primero, SystemClock.elapsedRealtime() - inicio)
@@ -81,7 +81,7 @@ object Medidor {
         }.start()
     }
 
-    /** Prueba 4 repartos (generar/leer) con 3 preguntas y repone tu ajuste. */
+    /** Compara 4/6 y 6/6 en orden A-B-B-A (compensa el calentamiento) y repone tu ajuste. */
     fun bancoHilos(ctx: Context) {
         if (corriendo) return
         corriendo = true
@@ -89,7 +89,7 @@ object Medidor {
             val antes = Ajustes.leerHilos(ctx)
             val mensaje = try {
                 SystemClock.sleep(3000)
-                for ((gen, lec) in listOf(2 to 2, 2 to 6, 4 to 6, 6 to 6)) {
+                for ((gen, lec) in listOf(4 to 6, 6 to 6, 6 to 6, 4 to 6)) {
                     Ajustes.ponerHilos(ctx, gen to lec)
                     SystemClock.sleep(60_000)          // enfriar entre repartos
                     Assistant.recargarModelo()
@@ -103,7 +103,7 @@ object Medidor {
                         Assistant.estado("Hilos $gen/$lec: $nombre")
                         val inicio = SystemClock.elapsedRealtime()
                         var primero = 0L
-                        Chat.stream(listOf("system" to "[${System.nanoTime()}] Eres un asistente. Responde en español.", "user" to pregunta), 96, 0.0) {
+                        Chat.corto(listOf("system" to "[${System.nanoTime()}] Eres un asistente. Responde en español.", "user" to pregunta), 96) {
                             if (primero == 0L) primero = SystemClock.elapsedRealtime() - inicio
                         }
                         anotar(ctx, "hilos$gen-$lec-$nombre", primero, SystemClock.elapsedRealtime() - inicio)
