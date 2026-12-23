@@ -257,7 +257,11 @@ object Engine {
         if (p.isAlive) priorizar(p, n)
     }
 
-    fun stop() { proc?.destroyForcibly(); proc = null }   // cierre inmediato: libera el puerto y la RAM al instante
+    fun stop() {
+        // se espera a que muera: si no, el arranque siguiente podría encontrar todavía vivo al motor con las opciones viejas
+        proc?.let { it.destroyForcibly(); runCatching { it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS) } }
+        proc = null
+    }   // cierre inmediato: libera el puerto y la RAM al instante
 
     /**
      * Cierra servidores que quedaron vivos de una ejecución anterior (si Android mató la app de golpe,
