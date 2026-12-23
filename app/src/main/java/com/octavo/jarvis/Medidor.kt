@@ -10,7 +10,7 @@ import java.util.Locale
 
 /** JARVIS ULTRA CORE, módulo de medición: una fila CSV por respuesta y un banco de pruebas fijo. */
 object Medidor {
-    private const val CABECERA = "hora_ms,origen,version,modelo,hilos,hilos_lectura,ttft_ms,total_ms,tok_leidos,tok_cache,prefill_ms,tok_salida,gen_ms,tok_s,ram_motor_mb,ram_pico_mb,bateria_c,reproceso_total_en_log\n"
+    private const val CABECERA = "hora_ms,origen,version,modelo,hilos,hilos_lectura,ttft_ms,total_ms,tok_leidos,tok_cache,prefill_ms,tok_salida,gen_ms,tok_s,ram_motor_mb,ram_pico_mb,bateria_c,reproceso_total_en_log,carga_ms,fuera_del_motor_ms,durante_calentamiento,experimento\n"
     @Volatile private var corriendo = false
 
     private val PREGUNTAS = listOf(
@@ -22,7 +22,7 @@ object Medidor {
         "larga" to "Explica en unas 200 palabras cómo ahorrar batería en un teléfono."
     )
 
-    private fun archivo(ctx: Context) = File(ctx.filesDir, "mediciones.csv")
+    private fun archivo(ctx: Context) = File(ctx.filesDir, "mediciones_v3.csv")
 
     /** RSS actual y máximo de llama-server, en MB (0 si no se puede leer). */
     private fun ramMotor(): Pair<Long, Long> = try {
@@ -34,19 +34,22 @@ object Medidor {
     } catch (_: Exception) { 0L to 0L }
 
     @Synchronized
-    fun anotar(ctx: Context, origen: String, ttftMs: Long, totalMs: Long) {
+    fun anotar(ctx: Context, origen: String, ttftMs: Long, totalMs: Long, esperaCalentamiento: Boolean = false) {
         try {
             val f = archivo(ctx)
             if (!f.exists() || f.length() > 500_000) f.writeText(CABECERA)
             val temp = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra("temperature", 0) ?: 0
             val (rss, pico) = ramMotor()
             val version = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
-            val tps = if (Chat.ultimoGenMs > 0) Chat.ultimoGenN * 1000.0 / Chat.ultimoGenMs else 0.0
+            // con 1 token (o gen_ms casi cero) no hay velocidad que medir: la celda queda vacía
+            val tps = if (Chat.ultimoGenN >= 2 && Chat.ultimoGenMs >= 1.0) String.format(Locale.US, "%.2f", Chat.ultimoGenN * 1000.0 / Chat.ultimoGenMs) else ""
+            // total menos lo que el motor dice haber usado: cola, red local y entrega a la app
+            val fuera = (totalMs - Chat.ultimoPromptMs - Chat.ultimoGenMs).toLong().coerceAtLeast(0)
             val reproceso = if (Engine.lastLog().contains("forcing full prompt re-processing")) 1 else 0
             f.appendText(listOf(System.currentTimeMillis(), origen, version, Engine.modeloActual(ctx).id,
                 Ajustes.hilosEfectivos(ctx), Ajustes.hilosLecturaEfectivos(ctx), ttftMs, totalMs,
                 Chat.ultimoPromptN, Chat.ultimoCacheN, Chat.ultimoPromptMs.toLong(), Chat.ultimoGenN, Chat.ultimoGenMs.toLong(),
-                String.format(Locale.US, "%.2f", tps), rss, pico, temp / 10.0, reproceso).joinToString(",") + "\n")
+                tps, rss, pico, temp / 10.0, reproceso, Engine.ultimaCargaMs, fuera, if (esperaCalentamiento) 1 else 0, Engine.experimentoActivo).joinToString(",") + "\n")
         } catch (_: Exception) {
         }
     }
@@ -99,6 +102,7 @@ object Medidor {
                         check(SystemClock.elapsedRealtime() < limite) { "el motor no arrancó" }
                         SystemClock.sleep(1000)
                     }
+                    check(!Assistant.ocupado) { "Jarvis estaba respondiendo; repite la prueba" }
                     for ((nombre, pregunta) in listOf(PREGUNTAS[0], PREGUNTAS[1], PREGUNTAS[4])) {
                         Assistant.estado("Hilos $gen/$lec: $nombre")
                         val inicio = SystemClock.elapsedRealtime()

@@ -120,6 +120,10 @@ object Engine {
         mi.availMem > modelo + (modelo / 2) + 1_500_000_000L
     } catch (_: Exception) { false }
 
+    /** Lo que se le pasó de verdad al motor en marcha («basico» = sin opciones, porque alguna fue rechazada). */
+    @Volatile var experimentoActivo = "normal"
+        private set
+
     fun start(ctx: Context) {
         if (proc?.isAlive == true) return
         val basico = opcionalesRechazados
@@ -164,6 +168,9 @@ object Engine {
             val fa = Ajustes.flash(ctx)
             if (fa != "auto") { args.add("-fa"); args.add(fa) }
         }
+        // al final: si repite una opción, llama-server toma la última
+        if (!basico) args.addAll(Experimento.argumentos(ctx))
+        experimentoActivo = if (basico) "basico" else Experimento.actual(ctx)
         val pb = ProcessBuilder(args)
         pb.redirectErrorStream(true)
         val p = pb.start()
@@ -204,14 +211,19 @@ object Engine {
         }.start()
     }
 
+    /** Tiempo desde que se lanzó el proceso hasta que /health respondió (carga e inicialización del modelo). */
+    @Volatile var ultimaCargaMs = 0L
+        private set
+
     fun waitReady(timeoutMs: Long = 180_000): Boolean {
+        val desde = System.currentTimeMillis()
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             if (proc?.isAlive != true) return false
             try {
                 val c = URL("http://127.0.0.1:$PORT/health").openConnection() as HttpURLConnection
                 c.connectTimeout = 1000; c.readTimeout = 1000
-                if (c.responseCode == 200) return true
+                if (c.responseCode == 200) { ultimaCargaMs = System.currentTimeMillis() - desde; return true }
             } catch (_: Exception) {}
             Thread.sleep(1000)
         }

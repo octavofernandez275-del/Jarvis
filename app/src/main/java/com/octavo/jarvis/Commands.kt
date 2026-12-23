@@ -196,6 +196,13 @@ object Commands {
         if (f.isEmpty()) return null
 
         if (f == "benchmark") return Reply("Empiezo la prueba: 6 preguntas, 2 pasadas. Tarda varios minutos; no me escribas hasta que avise.", despues = { Medidor.banco(ctx.applicationContext) })
+        Regex("""^experimento (.+)$""").find(f)?.let { m ->
+            val nombre = m.groupValues[1]
+            if (nombre !in Experimento.OPCIONES) return Reply("Experimentos: " + Experimento.OPCIONES.keys.joinToString(", ") + ".")
+            if (Assistant.ocupado || Assistant.calentando) return Reply("Espera a «Jarvis listo» y repítelo.")
+            Experimento.fijar(ctx, nombre)
+            return Reply("Experimento «$nombre». Reinicio el motor.", despues = { Assistant.recargarModelo() })
+        }
         if (f == "benchmark hilos") return Reply("Comparo 4/6 contra 6/6 dos veces cada uno. Tarda unos 15 minutos; deja la app abierta y no me escribas.", despues = { Medidor.bancoHilos(ctx.applicationContext) })
         if (f == "exportar mediciones") return Reply("Abro el menú para compartir las mediciones.", despues = { Medidor.compartir(ctx.applicationContext) })
 

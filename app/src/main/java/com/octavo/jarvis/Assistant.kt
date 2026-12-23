@@ -222,6 +222,7 @@ object Assistant {
      */
     @Volatile var calentando = false
         private set
+    @Volatile private var envioDuranteCalentamiento = false
 
     private fun calentarMotor() {
         calentando = true
@@ -233,9 +234,9 @@ object Assistant {
                 // con un mensaje de usuario: hay plantillas (Qwen) que rechazan una conversación que solo trae el sistema
                 Chat.corto(listOf("system" to systemPrompt(), "user" to "hola"), 1)
                 Medidor.anotar(app, "calentamiento", 0, SystemClock.elapsedRealtime() - inicio)
-                estado("Jarvis listo")
+                if (!ocupado) estado("Jarvis listo")          // no tapar el estado de una respuesta que ya empezó
             } catch (e: Exception) {
-                estado("Jarvis listo (sin preparar: ${e.message})")
+                if (!ocupado) estado("Jarvis listo (sin preparar: ${e.message})")
             } finally {
                 calentando = false
             }
@@ -444,6 +445,7 @@ object Assistant {
         Proceso.abrir(text)
         ocupado = true
         val miGen = ++genId
+        envioDuranteCalentamiento = calentando
         HandsFree.alEmpezarAHablar()                // apaga el micrófono mientras Jarvis piensa y habla
         val ticket = voiceOut.startReply()          // empieza una respuesta hablada nueva
         val vozEnVivo = Ajustes.vozEnVivo(app)
@@ -783,7 +785,7 @@ object Assistant {
     private fun mostrarMedicion(motorMs: Long, esperaMs: Long, generacionMs: Long, tokens: Int) {
         val tps = if (generacionMs > 300) tokens * 1000f / generacionMs else 0f
         Nucleo.medicion(esperaMs, tps)
-        Medidor.anotar(app, "chat", esperaMs, motorMs + generacionMs)
+        Medidor.anotar(app, "chat", esperaMs, motorMs + generacionMs, envioDuranteCalentamiento)
         val motor = if (motorMs > 1000) " · motor %.0f s".format(motorMs / 1000f) else ""
         val tb = Ajustes.hilosLecturaEfectivos(app)
         val hilos = Ajustes.hilosEfectivos(app).toString() + (if (tb > 0) "/$tb" else "") +
