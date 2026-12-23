@@ -7,7 +7,7 @@ object Experimento {
     val OPCIONES = linkedMapOf(
         "normal" to emptyList<String>(),
         "sin repack" to listOf("--no-repack"),          // pesos directos del archivo: menos RAM propia y otros kernels
-        "poll 0" to listOf("--poll", "0"),              // los hilos duermen en vez de esperar girando
+        "poll 0" to listOf("--poll", "0", "--poll-batch", "0"),   // generar y leer: con -tb la lectura no hereda --poll
         "lote 128" to listOf("-ub", "128"),             // bloques de lectura más chicos
         "kv q8" to listOf("-ctk", "q8_0", "-ctv", "q8_0") // caché KV comprimida: revisar también las respuestas
     )
