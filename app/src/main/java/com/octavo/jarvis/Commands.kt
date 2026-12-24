@@ -203,6 +203,7 @@ object Commands {
             Experimento.fijar(ctx, nombre)
             return Reply("Experimento «$nombre». Reinicio el motor.", despues = { Assistant.recargarModelo() })
         }
+        if (f == "autoprueba") return Reply("Hago todas las pruebas solo. Tarda varios minutos: deja la app abierta y no me escribas.", despues = { Autoprueba.correr(ctx.applicationContext) })
         if (f == "ver motor") return Reply(Diagnostico.motor(Experimento.actual(ctx)))
         if (f == "benchmark hilos") return Reply("Comparo 4/6 contra 6/6 dos veces cada uno. Tarda unos 15 minutos; deja la app abierta y no me escribas.", despues = { Medidor.bancoHilos(ctx.applicationContext) })
         if (f == "exportar mediciones") return Reply("Abro el menú para compartir las mediciones.", despues = { Medidor.compartir(ctx.applicationContext) })

@@ -8,7 +8,7 @@ object Diagnostico {
         fun valor(opcion: String): String = args.split(' ').let { a -> a.lastIndexOf(opcion).let { if (it >= 0) a.getOrElse(it + 1) { "" } else "" } }
     }
 
-    private fun procesos(): List<Proceso> = File("/proc").listFiles().orEmpty().filter { it.name.all(Char::isDigit) }.mapNotNull { d ->
+    internal fun procesos(): List<Proceso> = File("/proc").listFiles().orEmpty().filter { it.name.all(Char::isDigit) }.mapNotNull { d ->
         val partes = runCatching { File(d, "cmdline").readText().split('\u0000').filter { it.isNotEmpty() } }.getOrNull()
         if (partes?.firstOrNull()?.endsWith("libllama_server.so") != true) null
         else Proceso(d.name, partes.drop(1).joinToString(" ") { it.substringAfterLast('/') })

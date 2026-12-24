@@ -99,7 +99,7 @@ object Medidor {
     }
 
     /** Mismas preguntas, sin historial ni memoria. Pasada 1: texto nuevo para el motor; pasada 2: repetido (caché). */
-    fun banco(ctx: Context) {
+    fun banco(ctx: Context, despues: () -> Unit = {}) {
         if (corriendo) return
         corriendo = true
         Thread {
@@ -122,6 +122,7 @@ object Medidor {
             }
             Assistant.estado("Jarvis listo")
             Assistant.avisar(mensaje)
+            despues()
         }.start()
     }
 
