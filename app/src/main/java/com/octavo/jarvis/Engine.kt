@@ -124,13 +124,22 @@ object Engine {
     @Volatile var experimentoActivo = "normal"
         private set
 
+    /** Hilos pedidos y aplicados en el último arranque. */
+    @Volatile var arranque = Ensayo.hilos(null, null, false)
+        private set
+
+    @Synchronized
     fun start(ctx: Context) {
         if (proc?.isAlive == true) return
         val basico = opcionalesRechazados
         if (!modelFile(ctx).exists()) throw java.io.FileNotFoundException("Falta el modelo: ${modelFile(ctx).path}")
         val bin = File(ctx.applicationInfo.nativeLibraryDir, "libllama_server.so")
         // Hilos de CPU: se pueden cambiar con el comando "hilos N" (ver Ajustes) para probar el más rápido
-        val t = Ajustes.hilosEfectivos(ctx)
+        Medidor.preparar(ctx)
+        val manual = Ajustes.leerHilos(ctx)
+        val hilos = Ensayo.hilos(manual.first, manual.second, Termico.nivel(ctx) >= Termico.CRITICO)
+        arranque = hilos
+        val t = hilos.generar
         val args = mutableListOf(
             bin.path, "-m", modelFile(ctx).path,
             "--host", "127.0.0.1", "--port", PORT.toString(),
@@ -139,7 +148,7 @@ object Engine {
         )
         // Reparto por complejidad: pocos hilos para escribir la respuesta (límite de memoria, no de cálculo)
         // y más hilos para leer el prompt (cálculo puro, dura poco). Ver Cpu.perfil().
-        val tb = Ajustes.hilosLecturaEfectivos(ctx)
+        val tb = hilos.leer
         if (tb > 0) { args.add("-tb"); args.add(tb.toString()) }
         // Hilos fijados a los núcleos más rápidos, dejando 2 libres para Android, la voz y la pantalla (ver Cpu)
         if (Ajustes.nucleosFijos(ctx)) {
@@ -257,6 +266,7 @@ object Engine {
         if (p.isAlive) priorizar(p, n)
     }
 
+    @Synchronized
     fun stop() {
         // se espera a que muera: si no, el arranque siguiente podría encontrar todavía vivo al motor con las opciones viejas
         proc?.let { it.destroyForcibly(); runCatching { it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS) } }

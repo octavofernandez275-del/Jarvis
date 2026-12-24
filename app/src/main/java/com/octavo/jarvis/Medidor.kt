@@ -10,7 +10,7 @@ import java.util.Locale
 
 /** JARVIS ULTRA CORE, módulo de medición: una fila CSV por respuesta y un banco de pruebas fijo. */
 object Medidor {
-    private const val CABECERA = "hora_ms,origen,version,modelo,hilos,hilos_lectura,ttft_ms,total_ms,tok_leidos,tok_cache,prefill_ms,tok_salida,gen_ms,tok_s,ram_motor_mb,ram_pico_mb,bateria_c,reproceso_total_en_log,carga_ms,fuera_del_motor_ms,durante_calentamiento,experimento\n"
+    private const val CABECERA = "hora_ms,version,origen,modelo,experimento,puerto,pedido_t,pedido_tb,real_t,real_tb,reduccion_critica,pid,args,ttft_peticion_ms,total_peticion_ms,tok_leidos,tok_cache,prefill_ms,tok_salida,gen_ms,tok_s,freq_mhz,peticiones_a_la_vez,carga_ms,completa,ram_motor_mb,ram_pico_mb,bateria_c,nivel_termico,bateria_pct,ahorro_android\n"
     @Volatile private var corriendo = false
 
     private val PREGUNTAS = listOf(
@@ -22,34 +22,78 @@ object Medidor {
         "larga" to "Explica en unas 200 palabras cómo ahorrar batería en un teléfono."
     )
 
-    private fun archivo(ctx: Context) = File(ctx.filesDir, "mediciones_v3.csv")
+    private fun archivo(ctx: Context) = File(ctx.filesDir, "mediciones_v4.csv")
 
-    /** RSS actual y máximo de llama-server, en MB (0 si no se puede leer). */
-    private fun ramMotor(): Pair<Long, Long> = try {
-        val estado = File("/proc").listFiles().orEmpty().firstOrNull {
-            it.name.all(Char::isDigit) && runCatching { File(it, "cmdline").readText().contains("libllama_server") }.getOrDefault(false)
-        }?.let { File(it, "status").readLines() }.orEmpty()
+    /** RSS actual y máximo del llama-server indicado, en MB (0 si no se puede leer). */
+    private fun ramMotor(pid: String): Pair<Long, Long> = try {
+        val estado = File("/proc/$pid/status").readLines()
         fun mb(k: String) = estado.firstOrNull { it.startsWith(k) }?.filter(Char::isDigit)?.toLongOrNull()?.div(1024) ?: 0L
         mb("VmRSS") to mb("VmHWM")
     } catch (_: Exception) { 0L to 0L }
 
+    @Volatile private var app: Context? = null
+    private val origen = ThreadLocal<String>()
+    private val activas = java.util.concurrent.atomic.AtomicInteger()
+
+    fun preparar(ctx: Context) { app = ctx.applicationContext }
+
+    fun <T> comoOrigen(nombre: String, accion: () -> T): T {
+        origen.set(nombre)
+        try { return accion() } finally { origen.remove() }
+    }
+
+    fun empezar(puerto: Int) = Medida(puerto, origen.get() ?: "chat", activas.incrementAndGet())
+
+    /** Una petición: TTFT y total se cuentan desde que se envía al motor. */
+    class Medida(private val puerto: Int, private val nombre: String, private val enParalelo: Int) {
+        private val inicio = SystemClock.elapsedRealtime()
+        private val experimento = Engine.experimentoActivo
+        private val pedido = Engine.arranque
+        private var ttft = -1L
+        private var freq = ""
+        private var n = 0; private var cache = 0; private var salida = 0
+        private var prefillMs = 0.0; private var genMs = 0.0
+        var completa = false
+
+        fun primero() {
+            if (ttft < 0) { ttft = SystemClock.elapsedRealtime() - inicio; freq = frecuencias() }
+        }
+        fun tiempos(entrada: Int, deCache: Int, pMs: Double, tokens: Int, gMs: Double) {
+            n = entrada; cache = deCache; prefillMs = pMs; salida = tokens; genMs = gMs
+        }
+        fun terminar() {
+            val total = SystemClock.elapsedRealtime() - inicio
+            activas.decrementAndGet()
+            val ctx = app ?: return
+            escribir(ctx, puerto) { motor ->
+                val tps = if (salida >= 2 && genMs >= 1.0) String.format(Locale.US, "%.2f", salida * 1000.0 / genMs) else ""
+                listOf(nombre, Engine.modeloActual(ctx).id, experimento, puerto, pedido.pedidoG, pedido.pedidoL,
+                    motor.valor("-t"), motor.valor("-tb"), if (pedido.critico) 1 else 0, motor.pid, "\"" + motor.args.replace("\"", "'") + "\"",
+                    ttft, total, n, cache, prefillMs.toLong(), salida, genMs.toLong(), tps, freq, enParalelo,
+                    Engine.ultimaCargaMs, if (completa) 1 else 0)
+            }
+        }
+    }
+
+    /** MHz por núcleo (0..n); «?» si Android no lo deja leer. */
+    private fun frecuencias(): String = (0 until Runtime.getRuntime().availableProcessors()).joinToString("/") { i ->
+        runCatching { (File("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq").readText().trim().toLong() / 1000).toString() }.getOrDefault("?")
+    }
+
     @Synchronized
-    fun anotar(ctx: Context, origen: String, ttftMs: Long, totalMs: Long, esperaCalentamiento: Boolean = false) {
+    private fun escribir(ctx: Context, puerto: Int, propias: (Diagnostico.Proceso) -> List<Any>) {
         try {
             val f = archivo(ctx)
             if (!f.exists() || f.length() > 500_000) f.writeText(CABECERA)
-            val temp = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra("temperature", 0) ?: 0
-            val (rss, pico) = ramMotor()
+            val motor = Diagnostico.proceso(puerto)
+            val bateria = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val temp = (bateria?.getIntExtra("temperature", 0) ?: 0) / 10.0
+            val pct = (bateria?.getIntExtra("level", -1) ?: -1) * 100 / (bateria?.getIntExtra("scale", 100) ?: 100)
+            val ahorro = (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
+            val (rss, pico) = ramMotor(motor.pid)
             val version = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
-            // con 1 token (o gen_ms casi cero) no hay velocidad que medir: la celda queda vacía
-            val tps = if (Chat.ultimoGenN >= 2 && Chat.ultimoGenMs >= 1.0) String.format(Locale.US, "%.2f", Chat.ultimoGenN * 1000.0 / Chat.ultimoGenMs) else ""
-            // total menos lo que el motor dice haber usado: cola, red local y entrega a la app
-            val fuera = (totalMs - Chat.ultimoPromptMs - Chat.ultimoGenMs).toLong().coerceAtLeast(0)
-            val reproceso = if (Engine.lastLog().contains("forcing full prompt re-processing")) 1 else 0
-            f.appendText(listOf(System.currentTimeMillis(), origen, version, Engine.modeloActual(ctx).id,
-                Ajustes.hilosEfectivos(ctx), Ajustes.hilosLecturaEfectivos(ctx), ttftMs, totalMs,
-                Chat.ultimoPromptN, Chat.ultimoCacheN, Chat.ultimoPromptMs.toLong(), Chat.ultimoGenN, Chat.ultimoGenMs.toLong(),
-                tps, rss, pico, temp / 10.0, reproceso, Engine.ultimaCargaMs, fuera, if (esperaCalentamiento) 1 else 0, Engine.experimentoActivo).joinToString(",") + "\n")
+            f.appendText((listOf(System.currentTimeMillis(), version) + propias(motor) +
+                listOf(rss, pico, temp, Termico.nivel(ctx), pct, if (ahorro) 1 else 0)).joinToString(",") + "\n")
         } catch (_: Exception) {
         }
     }
@@ -65,12 +109,9 @@ object Medidor {
                     val sistema = "[${System.nanoTime()}] Eres un asistente. Responde en español."
                     for (pasada in 1..2) {
                         Assistant.estado("Benchmark: $nombre, pasada $pasada")
-                        val inicio = SystemClock.elapsedRealtime()
-                        var primero = 0L
-                        Chat.corto(listOf("system" to sistema, "user" to pregunta), if (nombre == "larga") 256 else 96) {
-                            if (primero == 0L) primero = SystemClock.elapsedRealtime() - inicio
+                        comoOrigen("$nombre-p$pasada") {
+                            Chat.corto(listOf("system" to sistema, "user" to pregunta), if (nombre == "larga") 256 else 96)
                         }
-                        anotar(ctx, "$nombre-p$pasada", primero, SystemClock.elapsedRealtime() - inicio)
                     }
                 }
                 "Benchmark terminado. Di «exportar mediciones»."
@@ -105,12 +146,9 @@ object Medidor {
                     check(!Assistant.ocupado) { "Jarvis estaba respondiendo; repite la prueba" }
                     for ((nombre, pregunta) in listOf(PREGUNTAS[0], PREGUNTAS[1], PREGUNTAS[4])) {
                         Assistant.estado("Hilos $gen/$lec: $nombre")
-                        val inicio = SystemClock.elapsedRealtime()
-                        var primero = 0L
-                        Chat.corto(listOf("system" to "[${System.nanoTime()}] Eres un asistente. Responde en español.", "user" to pregunta), 96) {
-                            if (primero == 0L) primero = SystemClock.elapsedRealtime() - inicio
+                        comoOrigen("hilos$gen-$lec-$nombre") {
+                            Chat.corto(listOf("system" to "[${System.nanoTime()}] Eres un asistente. Responde en español.", "user" to pregunta), 96)
                         }
-                        anotar(ctx, "hilos$gen-$lec-$nombre", primero, SystemClock.elapsedRealtime() - inicio)
                     }
                 }
                 "Prueba de hilos terminada. Di «exportar mediciones»."

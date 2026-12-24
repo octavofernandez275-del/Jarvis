@@ -232,8 +232,7 @@ object Assistant {
                 estado("Preparando el modelo…")
                 val inicio = SystemClock.elapsedRealtime()
                 // con un mensaje de usuario: hay plantillas (Qwen) que rechazan una conversación que solo trae el sistema
-                Chat.corto(listOf("system" to systemPrompt(), "user" to "hola"), 1)
-                Medidor.anotar(app, "calentamiento", 0, SystemClock.elapsedRealtime() - inicio)
+                Medidor.comoOrigen("calentamiento") { Chat.corto(listOf("system" to systemPrompt(), "user" to "hola"), 1) }
                 if (!ocupado) estado("Jarvis listo")          // no tapar el estado de una respuesta que ya empezó
             } catch (e: Exception) {
                 if (!ocupado) estado("Jarvis listo (sin preparar: ${e.message})")
@@ -785,7 +784,6 @@ object Assistant {
     private fun mostrarMedicion(motorMs: Long, esperaMs: Long, generacionMs: Long, tokens: Int) {
         val tps = if (generacionMs > 300) tokens * 1000f / generacionMs else 0f
         Nucleo.medicion(esperaMs, tps)
-        Medidor.anotar(app, "chat", esperaMs, motorMs + generacionMs, envioDuranteCalentamiento)
         val motor = if (motorMs > 1000) " · motor %.0f s".format(motorMs / 1000f) else ""
         val tb = Ajustes.hilosLecturaEfectivos(app)
         val hilos = Ajustes.hilosEfectivos(app).toString() + (if (tb > 0) "/$tb" else "") +

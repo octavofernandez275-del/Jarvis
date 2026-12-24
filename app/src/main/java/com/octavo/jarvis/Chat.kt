@@ -126,6 +126,7 @@ object Chat {
         ultimoGenN = 0
         ultimoGenMs = 0.0
         Engine.reforzarPrioridad()     // y los del motor otra vez, por si crearon hilos nuevos
+        val medida = Medidor.empezar(perfil.puerto)   // datos propios de esta petición, no compartidos
         val arr = JSONArray()
         recortar(messages).forEach { arr.put(JSONObject().put("role", it.first).put("content", it.second)) }
         val body = JSONObject()
@@ -179,6 +180,8 @@ object Chat {
                         ultimoPromptMs = tm.optDouble("prompt_ms", 0.0)
                         ultimoGenN = tm.optInt("predicted_n", 0)
                         ultimoGenMs = tm.optDouble("predicted_ms", 0.0)
+                        medida.tiempos(tm.optInt("prompt_n", 0), tm.optInt("cache_n", 0), tm.optDouble("prompt_ms", 0.0),
+                            tm.optInt("predicted_n", 0), tm.optDouble("predicted_ms", 0.0))
                     }
                     val ch = j.optJSONArray("choices")?.optJSONObject(0) ?: continue
                     if (!ch.isNull("finish_reason")) fin = ch.optString("finish_reason")
@@ -195,6 +198,7 @@ object Chat {
                         val t = if (filtro != null) filtro.entrada(bruto) else bruto
                         if (t.isNotEmpty()) {
                             total += t.length
+                            medida.primero()
                             onToken(t)
                         }
                     }
@@ -202,12 +206,14 @@ object Chat {
             }
             if (filtro != null) {
                 val resto = filtro.fin()
-                if (resto.isNotEmpty()) { total += resto.length; onToken(resto) }
+                if (resto.isNotEmpty()) { total += resto.length; medida.primero(); onToken(resto) }
             }
             if (total == 0) {
                 throw Exception("El modelo no devolvió texto (motivo: ${fin.ifEmpty { "desconocido" }}).")
             }
+            medida.completa = true
         } finally {
+            medida.terminar()
             c.disconnect()
         }
     }
