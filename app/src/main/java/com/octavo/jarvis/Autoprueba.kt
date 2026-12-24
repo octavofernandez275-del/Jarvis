@@ -64,7 +64,7 @@ object Autoprueba {
     }
 
     private fun revisarCsv(ctx: Context, desde: Long, anotar: (Boolean, String) -> Unit) {
-        val lineas = File(ctx.filesDir, "mediciones_v4.csv").readLines()
+        val lineas = File(ctx.filesDir, "mediciones_v5.csv").readLines()
         val coma = Regex(""",(?=(?:[^"]*"[^"]*")*[^"]*$)""")
         val nombres = lineas.first().split(',')
         val filas = lineas.drop(1).map { it.split(coma) }.filter { f ->
@@ -74,6 +74,9 @@ object Autoprueba {
         anotar(filas.size == 12, "benchmark: ${filas.size} de 12 filas")
         anotar(todas("real_t", "4") && todas("real_tb", "6"), "todas las filas con 4/6")
         anotar(todas("completa", "1"), "todas las respuestas completas")
-        anotar(todas("peticiones_a_la_vez", "1"), "sin peticiones mezcladas")
+        anotar(todas("peticiones_a_la_vez", "1"), "una sola petición activa")
+        anotar(filas.map { it[nombres.indexOf("id_peticion")] }.toSet().size == filas.size, "identificadores sin repetir")
+        val tiempos = filas.map { it[nombres.indexOf("inicio_ms")].toLong() to it[nombres.indexOf("fin_ms")].toLong() }
+        anotar(tiempos.zipWithNext().all { (a, b) -> a.second <= b.first }, "cada una empezó al terminar la anterior")
     }
 }

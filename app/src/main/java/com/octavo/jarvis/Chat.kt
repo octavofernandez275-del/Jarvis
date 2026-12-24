@@ -119,6 +119,7 @@ object Chat {
         messages: List<Pair<String, String>>, maxTokens: Int, temperatura: Double,
         esquema: JSONObject?, pensar: Boolean, perfil: Perfil, onPensando: () -> Unit, onToken: (String) -> Unit
     ) {
+        Turno.peticion(perfil.puerto) { turno ->
         Hilos.maxima()                 // este hilo (el que espera y entrega la respuesta) con prioridad máxima
         ultimoPromptN = 0
         ultimoCacheN = 0
@@ -126,7 +127,6 @@ object Chat {
         ultimoGenN = 0
         ultimoGenMs = 0.0
         Engine.reforzarPrioridad()     // y los del motor otra vez, por si crearon hilos nuevos
-        val medida = Medidor.empezar(perfil.puerto)   // datos propios de esta petición, no compartidos
         val arr = JSONArray()
         recortar(messages).forEach { arr.put(JSONObject().put("role", it.first).put("content", it.second)) }
         val body = JSONObject()
@@ -142,6 +142,7 @@ object Chat {
         }
         if (esquema != null) body.put("response_format", JSONObject().put("type", "json_object").put("schema", esquema))
 
+        val medida = Medidor.empezar(perfil.puerto, turno)   // datos propios de esta petición
         val c = URL("http://127.0.0.1:${perfil.puerto}/v1/chat/completions").openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
@@ -215,6 +216,7 @@ object Chat {
         } finally {
             medida.terminar()
             c.disconnect()
+        }
         }
     }
 }

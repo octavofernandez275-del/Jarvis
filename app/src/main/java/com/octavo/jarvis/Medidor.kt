@@ -10,7 +10,7 @@ import java.util.Locale
 
 /** JARVIS ULTRA CORE, módulo de medición: una fila CSV por respuesta y un banco de pruebas fijo. */
 object Medidor {
-    private const val CABECERA = "hora_ms,version,origen,modelo,experimento,puerto,pedido_t,pedido_tb,real_t,real_tb,reduccion_critica,pid,args,ttft_peticion_ms,total_peticion_ms,tok_leidos,tok_cache,prefill_ms,tok_salida,gen_ms,tok_s,freq_mhz,peticiones_a_la_vez,carga_ms,completa,ram_motor_mb,ram_pico_mb,bateria_c,nivel_termico,bateria_pct,ahorro_android\n"
+    private const val CABECERA = "hora_ms,version,origen,modelo,experimento,puerto,pedido_t,pedido_tb,real_t,real_tb,reduccion_critica,pid,args,ttft_peticion_ms,total_peticion_ms,tok_leidos,tok_cache,prefill_ms,tok_salida,gen_ms,tok_s,freq_mhz,peticiones_a_la_vez,carga_ms,completa,id_peticion,inicio_ms,fin_ms,espera_turno_ms,ram_motor_mb,ram_pico_mb,bateria_c,nivel_termico,bateria_pct,ahorro_android\n"
     @Volatile private var corriendo = false
 
     private val PREGUNTAS = listOf(
@@ -22,7 +22,7 @@ object Medidor {
         "larga" to "Explica en unas 200 palabras cómo ahorrar batería en un teléfono."
     )
 
-    private fun archivo(ctx: Context) = File(ctx.filesDir, "mediciones_v4.csv")
+    private fun archivo(ctx: Context) = File(ctx.filesDir, "mediciones_v5.csv")
 
     /** RSS actual y máximo del llama-server indicado, en MB (0 si no se puede leer). */
     private fun ramMotor(pid: String): Pair<Long, Long> = try {
@@ -33,7 +33,6 @@ object Medidor {
 
     @Volatile private var app: Context? = null
     private val origen = ThreadLocal<String>()
-    private val activas = java.util.concurrent.atomic.AtomicInteger()
 
     fun preparar(ctx: Context) { app = ctx.applicationContext }
 
@@ -42,10 +41,17 @@ object Medidor {
         try { return accion() } finally { origen.remove() }
     }
 
-    fun empezar(puerto: Int) = Medida(puerto, origen.get() ?: "chat", activas.incrementAndGet())
+    fun empezar(puerto: Int, turno: Turno.Datos) = Medida(puerto, origen.get() ?: llamador(), turno)
+
+    /** Quién pidió algo que no es del benchmark (Assistant, Agente, Orquestador…). */
+    private fun llamador(): String = Throwable().stackTrace
+        .map { it.className.removePrefix("com.octavo.jarvis.").substringBefore('$').substringBefore('.') }
+        .firstOrNull { it !in setOf("Medidor", "Chat", "Turno") && !it.startsWith("java") && !it.startsWith("kotlin") } ?: "?"
 
     /** Una petición: TTFT y total se cuentan desde que se envía al motor. */
-    class Medida(private val puerto: Int, private val nombre: String, private val enParalelo: Int) {
+    class Medida(private val puerto: Int, private val nombre: String, private val turno: Turno.Datos) {
+        private val inicioReloj = System.currentTimeMillis()
+        private var cerrada = false
         private val inicio = SystemClock.elapsedRealtime()
         private val experimento = Engine.experimentoActivo
         private val pedido = Engine.arranque
@@ -63,14 +69,15 @@ object Medidor {
         }
         fun terminar() {
             val total = SystemClock.elapsedRealtime() - inicio
-            activas.decrementAndGet()
+            if (cerrada) return
+            cerrada = true
             val ctx = app ?: return
             escribir(ctx, puerto) { motor ->
                 val tps = if (salida >= 2 && genMs >= 1.0) String.format(Locale.US, "%.2f", salida * 1000.0 / genMs) else ""
                 listOf(nombre, Engine.modeloActual(ctx).id, experimento, puerto, pedido.pedidoG, pedido.pedidoL,
                     motor.valor("-t"), motor.valor("-tb"), if (pedido.critico) 1 else 0, motor.pid, "\"" + motor.args.replace("\"", "'") + "\"",
-                    ttft, total, n, cache, prefillMs.toLong(), salida, genMs.toLong(), tps, freq, enParalelo,
-                    Engine.ultimaCargaMs, if (completa) 1 else 0)
+                    ttft, total, n, cache, prefillMs.toLong(), salida, genMs.toLong(), tps, freq, turno.activas,
+                    Engine.ultimaCargaMs, if (completa) 1 else 0, turno.id, inicioReloj, inicioReloj + total, turno.esperaMs)
             }
         }
     }
@@ -105,6 +112,7 @@ object Medidor {
         Thread {
             val mensaje = try {
                 SystemClock.sleep(3000)
+                Turno.reservar(Engine.PORT) {          // nadie se cuela entre una pregunta y la siguiente
                 for ((nombre, pregunta) in PREGUNTAS) {
                     val sistema = "[${System.nanoTime()}] Eres un asistente. Responde en español."
                     for (pasada in 1..2) {
@@ -113,6 +121,7 @@ object Medidor {
                             Chat.corto(listOf("system" to sistema, "user" to pregunta), if (nombre == "larga") 256 else 96)
                         }
                     }
+                }
                 }
                 "Benchmark terminado. Di «exportar mediciones»."
             } catch (e: Exception) {
