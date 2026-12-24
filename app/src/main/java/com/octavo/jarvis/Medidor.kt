@@ -13,7 +13,7 @@ object Medidor {
     private const val CABECERA = "hora_ms,version,origen,modelo,experimento,puerto,pedido_t,pedido_tb,real_t,real_tb,reduccion_critica,pid,args,ttft_peticion_ms,total_peticion_ms,tok_leidos,tok_cache,prefill_ms,tok_salida,gen_ms,tok_s,freq_mhz,peticiones_a_la_vez,carga_ms,completa,id_peticion,inicio_ms,fin_ms,espera_turno_ms,ram_motor_mb,ram_pico_mb,bateria_c,nivel_termico,bateria_pct,ahorro_android\n"
     @Volatile private var corriendo = false
 
-    private val PREGUNTAS = listOf(
+    internal val PREGUNTAS = listOf(
         "sencilla" to "¿Por qué el cielo es azul? Responde en dos frases.",
         "razonamiento" to "Ana es más alta que Beto y Beto es más alto que Caro. ¿Quién es el más bajo? Explica.",
         "matematica" to "Una caja tiene 12 huevos. ¿Cuántos huevos hay en 7 cajas y media? Muestra la cuenta.",

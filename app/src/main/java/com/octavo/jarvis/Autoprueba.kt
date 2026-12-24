@@ -52,7 +52,7 @@ object Autoprueba {
         }.start()
     }
 
-    private fun esperarMotor(viejo: String) {
+    internal fun esperarMotor(viejo: String) {
         Assistant.recargarModelo()
         val limite = SystemClock.elapsedRealtime() + 300_000
         while (true) {

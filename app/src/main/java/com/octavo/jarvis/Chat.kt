@@ -22,7 +22,7 @@ object Chat {
     private const val MAX_RAZONANDO = 1400   // tope de pensar + responder en modo razonar (en el teléfono cada token cuesta)
 
     /** A qué servidor se le habla y con qué tope/estilo: el central (8001) o un especialista (8002 charla, 8003 búsqueda). */
-    private class Perfil(val puerto: Int, val limite: Int, val chico: Boolean)
+    private class Perfil(val puerto: Int, val limite: Int, val chico: Boolean, val fijo: Boolean = false)
     private val CENTRAL = Perfil(Engine.PORT, SIN_LIMITE, false)
     private val LIGERO_CENTRAL = Perfil(Engine.PORT, MAX_LIGERO, true)
     private const val MAX_CHARLA = 450
@@ -66,6 +66,10 @@ object Chat {
     }
 
     /** Respuesta del central con tope REAL de tokens (precalentamiento y benchmark). En stream(), el central ignora maxTokens. */
+    /** Solo para comparar: sin caché y exactamente [tokens] de salida, para que todas las pruebas hagan el mismo trabajo. */
+    fun banco(messages: List<Pair<String, String>>, tokens: Int): Unit =
+        ejecutar(messages, tokens, 0.0, null, false, Perfil(Engine.PORT, tokens, false, true), {}) { }
+
     fun corto(messages: List<Pair<String, String>>, tope: Int, onToken: (String) -> Unit = {}): Unit =
         ejecutar(messages, tope, 0.0, null, false, Perfil(Engine.PORT, tope, false), {}, onToken)
 
@@ -133,9 +137,10 @@ object Chat {
             .put("stream", true)
             .put("temperature", temperatura)
             .put("max_tokens", if (pensar) MAX_RAZONANDO else perfil.limite)   // sin tope, salvo al razonar (para que no se pierda pensando)
-            .put("cache_prompt", true)                                              // reutilizar lo ya procesado
+            .put("cache_prompt", !perfil.fijo)                                      // reutilizar lo ya procesado
             .put("chat_template_kwargs", JSONObject().put("enable_thinking", pensar)) // razonamiento extendido solo en streamRazonar
             .put("messages", arr)
+        if (perfil.fijo) body.put("ignore_eos", true)
         if (perfil.chico) {
             if (perfil.puerto == Engine.PORT) body.put("presence_penalty", 1.5)   // Qwen 0.8B como central: evita bucles
             else { body.put("top_k", 64); body.put("top_p", 0.95) }              // muestreo recomendado para Gemma
