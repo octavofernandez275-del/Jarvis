@@ -63,33 +63,39 @@ class ModelosActivity : Activity() {
         val dir = carpeta()
         Thread {
             val filas = dir.listFiles().orEmpty().filter { it.name.endsWith(".gguf") }.sortedBy { it.name }.map { f ->
-                f to runCatching { Gguf.inspeccionar(f) }
+                f to runCatching { Detector.analizar(f) }
             }
             runOnUiThread { if (turno == vuelta && !isDestroyed) pintar(filas) }
         }.start()
     }
 
-    private fun pintar(filas: List<Pair<File, Result<Gguf.Info>>>) {
+    private fun pintar(filas: List<Pair<File, Result<Detector.Ficha>>>) {
         lista.removeAllViews()
         if (filas.isEmpty()) lista.addView(texto("Todavía no hay modelos. Importa un archivo .gguf.", 14f))
         val elegido = Engine.modelFile(this).name
         for ((f, r) in filas) {
             val enUso = f.name == elegido
-            val valido = r.isSuccess && Engine.archivoValido(f)
+            val ficha = r.getOrNull()
+            val valido = ficha?.ejecutable == true && Engine.archivoValido(f)
             val situacion = when {
-                !valido -> "Dañado o incompatible: " + (r.exceptionOrNull()?.message ?: "tamaño incorrecto")
+                !valido -> "Dañado o incompatible"
                 enUso && Assistant.listo -> "Cargado"
                 enUso -> "Seleccionado"
                 else -> "Disponible"
             }
             val nombre = Engine.CATALOGO.firstOrNull { it.archivo == f.name }?.nombre ?: f.name.removeSuffix(".gguf")
-            val formato = r.getOrNull()?.let { "GGUF v${it.version} · ${it.arquitectura}" } ?: "formato no reconocido"
+            // «carga comprobada» queda guardado cuando este archivo llegó a responder como motor listo
+            val marcas = getSharedPreferences("cargas", MODE_PRIVATE)
+            val marca = "${f.name}:${f.length()}"
+            if (enUso && Assistant.listo) marcas.edit().putBoolean(marca, true).apply()
+            val ram = android.app.ActivityManager.MemoryInfo().also { (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }.totalMem / 1_000_000
+            val detalle = ficha?.texto(ram, marcas.getBoolean(marca, false)) ?: "No pude leerlo: ${r.exceptionOrNull()?.message}"
             lista.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = Tema.caja(this@ModelosActivity, Tema.SUPERFICIE, Tema.transparente(ReactorView.AZUL, 110), 1, 18)
                 setPadding(dp(14), dp(10), dp(14), dp(10))
                 addView(texto(nombre, 15.5f, Color.WHITE))
-                addView(texto("%.2f GB · %s".format(f.length() / 1e9, formato), 12f))
+                addView(texto(detalle, 12f))
                 addView(texto(situacion, 12f, if (!valido) ReactorView.ROJO else if (enUso) Tema.VERDE else ReactorView.TEXTO))
                 addView(LinearLayout(this@ModelosActivity).apply {
                     if (valido && !enUso) addView(boton("Usar", Tema.VERDE) { usar(f) })

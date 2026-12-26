@@ -74,7 +74,11 @@ object Importador {
                 if (s >= 0 && !c.isNull(s)) tam = c.getLong(s)
             }
         }
-        require(nombre.lowercase().endsWith(".gguf")) { "elige un archivo .gguf" }
+        // se mira el contenido, no la extensión; lo que el motor no puede abrir no se copia
+        val cabecera = ByteArray(16)
+        val leidos = ctx.contentResolver.openInputStream(uri)?.use { java.io.DataInputStream(it).read(cabecera) } ?: -1
+        val formato = Detector.formato(cabecera.copyOf(maxOf(leidos, 0)), nombre)
+        require(formato == Detector.Formato.GGUF) { "es ${formato.nombre}: ${Detector.motivo(formato)}" }
         require(tam < 0 || tam >= MINIMO) { "es demasiado pequeño para ser un modelo" }
         val dir = carpeta(ctx)
         dir.mkdirs()
@@ -121,6 +125,8 @@ object Importador {
             val esperado = hex(sha.digest())
             require(huella(parte) == esperado) { "la copia no coincide con el original" }
             val info = Gguf.inspeccionar(parte)
+            val ficha = Detector.analizar(parte, nombre)
+            require(ficha.ejecutable) { ficha.problema }
             val repetido = lista(ctx).firstOrNull { File(dir, "$it.gguf.sha256").takeIf { s -> s.exists() }?.readText() == esperado }
             require(repetido == null) { "ya lo tienes importado como $repetido" }
             if (cancelado) throw Cancelado()
