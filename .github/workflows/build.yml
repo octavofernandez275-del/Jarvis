@@ -71,6 +71,10 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DMNN_DIR="$PWD/MNN" 2>&1 | tee registros/mnn.log
           cmake --build build-mnn --target jarvismnn -j"$(nproc)" 2>&1 | tee -a registros/mnn.log
           cp build-mnn/libjarvismnn.so app/src/main/jniLibs/arm64-v8a/
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$BIN/llvm-readelf" -h app/src/main/jniLibs/arm64-v8a/libjarvismnn.so | grep -q AArch64
+          test "$("$BIN/llvm-nm" -D --defined-only app/src/main/jniLibs/arm64-v8a/libjarvismnn.so | grep -c Java_com_octavo_jarvis_MnnNativo_)" = 3
+          sha256sum app/src/main/jniLibs/arm64-v8a/libjarvismnn.so | tee registros/mnn-sha256.txt
       - name: Compilar APK
         run: set -o pipefail; gradle assembleDebug --no-daemon -PgitSha=${GITHUB_SHA::7}-${{ matrix.variante }} 2>&1 | tee registros/compilacion.log
       - name: Comprobar que el APK es de este commit

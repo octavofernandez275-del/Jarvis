@@ -9,6 +9,7 @@ set(MNN_SUPPORT_TRANSFORMER_FUSE ON CACHE BOOL "" FORCE)
 set(MNN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 if(ANDROID)
   set(MNN_ARM82 ON CACHE BOOL "" FORCE)     # dotprod y fp16; MNN además lo comprueba al arrancar
+  set(MNN_BUILD_FOR_ANDROID_COMMAND ON CACHE BOOL "" FORCE)   # sin Android Studio, igual que project/android/build_64.sh
 endif()
 add_subdirectory(${MNN_DIR} mnn EXCLUDE_FROM_ALL)
 add_library(jarvismnn SHARED jarvis_mnn.cpp)
@@ -21,5 +22,5 @@ target_compile_features(jarvismnn PRIVATE cxx_std_17)
 target_link_libraries(jarvismnn PRIVATE -Wl,--whole-archive MNN -Wl,--no-whole-archive)
 if(ANDROID)
   target_link_libraries(jarvismnn PRIVATE log)
-  target_link_options(jarvismnn PRIVATE -Wl,-z,max-page-size=16384)
+  target_link_options(jarvismnn PRIVATE -Wl,-z,max-page-size=16384 -s)   # -s: sin símbolos de depuración
 endif()
