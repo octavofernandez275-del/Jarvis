@@ -12,6 +12,7 @@ object Autoprueba {
 
     fun correr(ctx: Context) {
         if (corriendo) return
+        if (MotorMnn.activo(ctx)) { Assistant.avisar("Esa prueba es del motor llama. Di «motor llama» primero."); return }
         corriendo = true
         Thread {
             val antes = Experimento.actual(ctx)

@@ -93,6 +93,7 @@ object EngineManager {
             val enUso = synchronized(lockUso) { usos > 0 }
             if (!enUso) {
                 Engine.stop()
+                MotorMnn.liberar()
                 // OJO: NO se detiene el servicio. Sin servicio en primer plano el proceso pierde su prioridad y Android lo cierra
                 // entero (conversación incluida). El motor se vuelve a levantar solo en la siguiente pregunta (asegurar).
                 Assistant.estado("Poca memoria: liberé el motor. Se enciende solo cuando le hables.")
@@ -105,6 +106,7 @@ object EngineManager {
     fun apagarYa() {
         main.removeCallbacks(apagar)
         Engine.stop()
+        MotorMnn.liberar()
     }
 
     /** ¿El servidor ya responde? */
@@ -125,6 +127,10 @@ object EngineManager {
         return synchronized(lockArranque) {
             val c = ctx.applicationContext
             appCtx = c
+            if (MotorMnn.activo(c)) {
+                Engine.stop()                                   // nunca los dos modelos en memoria
+                if (MotorMnn.cargar(c, estado)) return@synchronized true
+            } else MotorMnn.liberar()
             if (saludable()) return@synchronized true
             var listo = false
             for (intento in 1..2) {

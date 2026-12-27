@@ -208,6 +208,15 @@ object Commands {
         if (f == "ver motor") return Reply(Diagnostico.motor(Experimento.actual(ctx)))
         if (f == "benchmark hilos") return Reply("Comparo 4/6 contra 6/6 dos veces cada uno. Tarda unos 15 minutos; deja la app abierta y no me escribas.", despues = { Medidor.bancoHilos(ctx.applicationContext) })
         if (f == "exportar mediciones") return Reply("Abro el menú para compartir las mediciones.", despues = { Medidor.compartir(ctx.applicationContext) })
+        if (f == "importar mnn") return Reply("Elige todos los archivos del modelo MNN a la vez.", despues = {
+            ctx.startActivity(android.content.Intent(ctx, ImportarMnnActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) })
+        if (f == "motor mnn" || f == "motor llama") {
+            if (Assistant.ocupado) return Reply("Espera a que termine y repítelo.")
+            val mnn = f == "motor mnn"
+            if (mnn) SesionMnn.faltan(MotorMnn.carpeta(ctx)).let { if (it.isNotEmpty()) return Reply("Falta importar el modelo MNN (${it.joinToString()}). Di «importar mnn».") }
+            MotorMnn.activar(ctx, mnn)
+            return Reply("Cambio al motor ${if (mnn) "MNN (experimental)" else "llama"}.", despues = { Assistant.recargarModelo() })
+        }
 
         Regex("""^(?:borra|elimina)(?: el)? modelo (\S+)$""").find(f)?.let { m ->
             val antes = Ajustes.modeloElegido(ctx)

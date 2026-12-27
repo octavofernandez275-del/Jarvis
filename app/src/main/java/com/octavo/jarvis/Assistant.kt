@@ -225,6 +225,7 @@ object Assistant {
     @Volatile private var envioDuranteCalentamiento = false
 
     private fun calentarMotor() {
+        if (MotorMnn.cargado) { estado("Jarvis listo (motor MNN)"); return }   // MNN aún no reutiliza el prompt
         calentando = true
         Thread {
             try {

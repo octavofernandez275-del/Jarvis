@@ -60,6 +60,10 @@
             android:name=".ModelosActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".ImportarMnnActivity"
+            android:exported="false" />
+
         <service
             android:name=".JarvisService"
             android:exported="false"

@@ -131,6 +131,28 @@ object Chat {
         ultimoGenN = 0
         ultimoGenMs = 0.0
         Engine.reforzarPrioridad()     // y los del motor otra vez, por si crearon hilos nuevos
+        if (perfil.puerto == Engine.PORT && MotorMnn.cargado) {
+            val medida = Medidor.empezar(perfil.puerto, turno)
+            try {
+                val filtro = FiltroPensar()
+                var total = 0
+                val tope = if (perfil.limite > 0) perfil.limite else 1024
+                val r = MotorMnn.generar(recortar(messages), tope) { bruto ->
+                    val t = filtro.entrada(bruto)
+                    if (t.isNotEmpty()) { total += t.length; medida.primero(); onToken(t) }
+                    true                                   // para cancelar, onToken lanza y SesionMnn detiene MNN
+                }
+                val resto = filtro.fin()
+                if (resto.isNotEmpty()) { total += resto.length; medida.primero(); onToken(resto) }
+                ultimoPromptN = r.entrada; ultimoPromptMs = r.prefillMs; ultimoGenN = r.salida; ultimoGenMs = r.generacionMs
+                medida.tiempos(r.entrada, 0, r.prefillMs, r.salida, r.generacionMs)
+                if (total == 0) throw Exception("El modelo no devolvió texto.")
+                medida.completa = true
+            } finally {
+                medida.terminar()
+            }
+            return@peticion
+        }
         val arr = JSONArray()
         recortar(messages).forEach { arr.put(JSONObject().put("role", it.first).put("content", it.second)) }
         val body = JSONObject()

@@ -53,7 +53,7 @@ object Medidor {
         private val inicioReloj = System.currentTimeMillis()
         private var cerrada = false
         private val inicio = SystemClock.elapsedRealtime()
-        private val experimento = Engine.experimentoActivo
+        private val experimento = if (MotorMnn.cargado && puerto == Engine.PORT) "motor-mnn" else Engine.experimentoActivo
         private val pedido = Engine.arranque
         private var ttft = -1L
         private var freq = ""
@@ -138,6 +138,7 @@ object Medidor {
     /** Compara 4/6 y 6/6 en orden A-B-B-A (compensa el calentamiento) y repone tu ajuste. */
     fun bancoHilos(ctx: Context) {
         if (corriendo) return
+        if (MotorMnn.activo(ctx)) { Assistant.avisar("Esa prueba es del motor llama. Di «motor llama» primero."); return }
         corriendo = true
         Thread {
             val antes = Ajustes.leerHilos(ctx)
