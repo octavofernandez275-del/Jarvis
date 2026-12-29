@@ -106,8 +106,8 @@ object Medidor {
     }
 
     /** Mismas preguntas, sin historial ni memoria. Pasada 1: texto nuevo para el motor; pasada 2: repetido (caché). */
-    fun banco(ctx: Context, despues: () -> Unit = {}) {
-        if (corriendo) return
+    fun banco(ctx: Context, despues: () -> Unit = {}): Boolean {
+        if (corriendo) return false                  // ya hay otra medición: «despues» no se llamará
         corriendo = true
         Thread {
             val mensaje = try {
@@ -133,6 +133,7 @@ object Medidor {
             Assistant.avisar(mensaje)
             despues()
         }.start()
+        return true
     }
 
     /** Compara 4/6 y 6/6 en orden A-B-B-A (compensa el calentamiento) y repone tu ajuste. */

@@ -278,14 +278,15 @@ object Assistant {
     }
 
     /** Cambio de modelo en caliente: apaga el motor y arrancar() descarga el modelo nuevo (si falta) y lo carga. */
-    fun recargarModelo() {
-        if (arrancando || ocupado) return
+    fun recargarModelo(): Boolean {
+        if (arrancando || ocupado) return false      // quien necesite el reinicio debe reintentar
         Thread {
             EngineManager.apagarYa()
             listo = false
             modeloListo = false
             arrancar()
         }.start()
+        return true
     }
 
     /** Carga el motor en segundo plano si el modelo ya está descargado (arranque del teléfono, reinicio del servicio). */
@@ -302,10 +303,15 @@ object Assistant {
         }.start()
     }
 
+    /** Prueba larga en curso («Autoprueba 2/4»): la carga del motor y el precalentamiento no deben taparla. */
+    @Volatile var prueba = ""
+
     fun estado(s: String) {
+        val texto = RegistroPrueba.conPrefijo(prueba, s)
+        if (prueba.isNotEmpty()) Autoprueba.registrar(app, texto)
         main.post {
-            estadoTexto = s
-            ui?.estado(s)
+            estadoTexto = texto
+            ui?.estado(texto)
         }
     }
 

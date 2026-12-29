@@ -1,0 +1,46 @@
+[1mdiff --git a/app/src/main/java/com/octavo/jarvis/Commands.kt b/app/src/main/java/com/octavo/jarvis/Commands.kt[m
+[1mindex ae8d579..7bb91d8 100644[m
+[1m--- a/app/src/main/java/com/octavo/jarvis/Commands.kt[m
+[1m+++ b/app/src/main/java/com/octavo/jarvis/Commands.kt[m
+[36m@@ -203,6 +203,7 @@[m [mobject Commands {[m
+             Experimento.fijar(ctx, nombre)[m
+             return Reply("Experimento «$nombre». Reinicio el motor.", despues = { Assistant.recargarModelo() })[m
+         }[m
+[32m+[m[32m        if (f == "autoprueba") return Reply("Hago todas las pruebas solo. Tarda varios minutos: deja la app abierta y no me escribas.", despues = { Autoprueba.correr(ctx.applicationContext) })[m
+         if (f == "ver motor") return Reply(Diagnostico.motor(Experimento.actual(ctx)))[m
+         if (f == "benchmark hilos") return Reply("Comparo 4/6 contra 6/6 dos veces cada uno. Tarda unos 15 minutos; deja la app abierta y no me escribas.", despues = { Medidor.bancoHilos(ctx.applicationContext) })[m
+         if (f == "exportar mediciones") return Reply("Abro el menú para compartir las mediciones.", despues = { Medidor.compartir(ctx.applicationContext) })[m
+[1mdiff --git a/app/src/main/java/com/octavo/jarvis/Diagnostico.kt b/app/src/main/java/com/octavo/jarvis/Diagnostico.kt[m
+[1mindex d838c69..434dc59 100644[m
+[1m--- a/app/src/main/java/com/octavo/jarvis/Diagnostico.kt[m
+[1m+++ b/app/src/main/java/com/octavo/jarvis/Diagnostico.kt[m
+[36m@@ -8,7 +8,7 @@[m [mobject Diagnostico {[m
+         fun valor(opcion: String): String = args.split(' ').let { a -> a.lastIndexOf(opcion).let { if (it >= 0) a.getOrElse(it + 1) { "" } else "" } }[m
+     }[m
+ [m
+[31m-    private fun procesos(): List<Proceso> = File("/proc").listFiles().orEmpty().filter { it.name.all(Char::isDigit) }.mapNotNull { d ->[m
+[32m+[m[32m    internal fun procesos(): List<Proceso> = File("/proc").listFiles().orEmpty().filter { it.name.all(Char::isDigit) }.mapNotNull { d ->[m
+         val partes = runCatching { File(d, "cmdline").readText().split('\u0000').filter { it.isNotEmpty() } }.getOrNull()[m
+         if (partes?.firstOrNull()?.endsWith("libllama_server.so") != true) null[m
+         else Proceso(d.name, partes.drop(1).joinToString(" ") { it.substringAfterLast('/') })[m
+[1mdiff --git a/app/src/main/java/com/octavo/jarvis/Medidor.kt b/app/src/main/java/com/octavo/jarvis/Medidor.kt[m
+[1mindex 9a916f5..3f4dc3f 100644[m
+[1m--- a/app/src/main/java/com/octavo/jarvis/Medidor.kt[m
+[1m+++ b/app/src/main/java/com/octavo/jarvis/Medidor.kt[m
+[36m@@ -99,7 +99,7 @@[m [mobject Medidor {[m
+     }[m
+ [m
+     /** Mismas preguntas, sin historial ni memoria. Pasada 1: texto nuevo para el motor; pasada 2: repetido (caché). */[m
+[31m-    fun banco(ctx: Context) {[m
+[32m+[m[32m    fun banco(ctx: Context, despues: () -> Unit = {}) {[m
+         if (corriendo) return[m
+         corriendo = true[m
+         Thread {[m
+[36m@@ -122,6 +122,7 @@[m [mobject Medidor {[m
+             }[m
+             Assistant.estado("Jarvis listo")[m
+             Assistant.avisar(mensaje)[m
+[32m+[m[32m            despues()[m
+         }.start()[m
+     }[m
+ [m

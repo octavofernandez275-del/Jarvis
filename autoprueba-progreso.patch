@@ -1,0 +1,235 @@
+diff --git a/app/src/main/java/com/octavo/jarvis/Assistant.kt b/app/src/main/java/com/octavo/jarvis/Assistant.kt
+index 619ecdc..feb6825 100644
+--- a/app/src/main/java/com/octavo/jarvis/Assistant.kt
++++ b/app/src/main/java/com/octavo/jarvis/Assistant.kt
+@@ -278,14 +278,15 @@ object Assistant {
+     }
+ 
+     /** Cambio de modelo en caliente: apaga el motor y arrancar() descarga el modelo nuevo (si falta) y lo carga. */
+-    fun recargarModelo() {
+-        if (arrancando || ocupado) return
++    fun recargarModelo(): Boolean {
++        if (arrancando || ocupado) return false      // quien necesite el reinicio debe reintentar
+         Thread {
+             EngineManager.apagarYa()
+             listo = false
+             modeloListo = false
+             arrancar()
+         }.start()
++        return true
+     }
+ 
+     /** Carga el motor en segundo plano si el modelo ya está descargado (arranque del teléfono, reinicio del servicio). */
+@@ -302,10 +303,15 @@ object Assistant {
+         }.start()
+     }
+ 
++    /** Prueba larga en curso («Autoprueba 2/4»): la carga del motor y el precalentamiento no deben taparla. */
++    @Volatile var prueba = ""
++
+     fun estado(s: String) {
++        val texto = RegistroPrueba.conPrefijo(prueba, s)
++        if (prueba.isNotEmpty()) Autoprueba.registrar(app, texto)
+         main.post {
+-            estadoTexto = s
+-            ui?.estado(s)
++            estadoTexto = texto
++            ui?.estado(texto)
+         }
+     }
+ 
+diff --git a/app/src/main/java/com/octavo/jarvis/Autoprueba.kt b/app/src/main/java/com/octavo/jarvis/Autoprueba.kt
+index 75777c1..24f669c 100644
+--- a/app/src/main/java/com/octavo/jarvis/Autoprueba.kt
++++ b/app/src/main/java/com/octavo/jarvis/Autoprueba.kt
+@@ -3,11 +3,33 @@ package com.octavo.jarvis
+ import android.content.Context
+ import android.os.PowerManager
+ import android.os.SystemClock
++import android.util.Log
+ import java.io.File
+ 
+ /** Las pruebas de una vez: reinicios, argumentos reales, un solo proceso, benchmark y revisión del CSV. */
+ object Autoprueba {
+     @Volatile private var corriendo = false
++    val activa get() = corriendo
++
++    private fun archivo(ctx: Context) = File(ctx.filesDir, "autoprueba.log")
++
++    @Synchronized fun registrar(ctx: Context, texto: String) {
++        Log.i("Autoprueba", texto)
++        runCatching { archivo(ctx).appendText(RegistroPrueba.linea(texto, System.currentTimeMillis())) }
++    }
++
++    /** Empieza un registro nuevo al recibir el comando. */
++    fun recibida(ctx: Context) {
++        runCatching { archivo(ctx).delete() }
++        registrar(ctx, "comando recibido (motor listo=${Assistant.listo}, preparando=${Assistant.calentando}, respondiendo=${Assistant.ocupado})")
++    }
++
++    fun verRegistro(ctx: Context): String {
++        val t = runCatching { archivo(ctx).readText() }.getOrDefault("")
++        if (t.isEmpty()) return "No hay registro de autoprueba."
++        return (if (corriendo) "La autoprueba SIGUE en marcha.\n" else "La autoprueba no está en marcha.\n") + t.trimEnd().lines().takeLast(12).joinToString("\n")
++    }
++
+     private val PASOS = listOf("normal", "poll 0", "sin repack", "normal")
+ 
+     fun correr(ctx: Context) {
+@@ -15,17 +37,29 @@ object Autoprueba {
+         corriendo = true
+         Thread {
+             val antes = Experimento.actual(ctx)
+-            val informe = StringBuilder("Resultado de la autoprueba:\n")
+-            fun anotar(ok: Boolean, texto: String) { informe.append(if (ok) "✅ " else "❌ ").append(texto).append('\n') }
++            val informe = StringBuilder()
++            var aprobadas = 0
++            var falladas = 0
++            var cortada = false
++            val inicio = SystemClock.elapsedRealtime()
++            fun anotar(ok: Boolean, texto: String) {
++                if (ok) aprobadas++ else falladas++
++                val linea = (if (ok) "✅ " else "❌ ") + texto
++                informe.append(linea).append('\n')
++                registrar(ctx, linea)
++            }
+             try {
+                 SystemClock.sleep(3000)
+                 val ahorro = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isPowerSaveMode
+-                for (paso in PASOS) {
++                for ((i, paso) in PASOS.withIndex()) {
+                     check(Termico.nivel(ctx) < Termico.CRITICO) { "el teléfono está demasiado caliente" }
+-                    Assistant.estado("Autoprueba: $paso")
++                    Assistant.prueba = "Autoprueba ${i + 1}/${PASOS.size + 1}"
++                    Assistant.estado("reinicio en modo «$paso»")
++                    val desdePaso = SystemClock.elapsedRealtime()
+                     val viejo = Diagnostico.proceso(Engine.PORT).pid
+                     Experimento.fijar(ctx, paso)
+                     esperarMotor(viejo)
++                    registrar(ctx, "$paso: motor listo y preparado en ${(SystemClock.elapsedRealtime() - desdePaso) / 1000} s")
+                     val motores = Diagnostico.procesos().filter { it.valor("--port") == Engine.PORT.toString() }
+                     val m = motores.firstOrNull()
+                     anotar(motores.size == 1, "$paso: ${motores.size} proceso, PID ${m?.pid}")
+@@ -37,28 +71,41 @@ object Autoprueba {
+                     else "El ahorro de batería estaba apagado: para probarlo, actívalo y repite «autoprueba».\n")
+                 val desde = System.currentTimeMillis()
+                 val terminado = java.util.concurrent.CountDownLatch(1)
+-                Medidor.banco(ctx) { terminado.countDown() }
++                Assistant.prueba = "Autoprueba ${PASOS.size + 1}/${PASOS.size + 1}"
++                check(Medidor.banco(ctx) { terminado.countDown() }) { "ya hay otro benchmark en marcha" }
+                 check(terminado.await(30, java.util.concurrent.TimeUnit.MINUTES)) { "el benchmark no terminó" }
+                 revisarCsv(ctx, desde, ::anotar)
+             } catch (e: Exception) {
++                cortada = true
+                 anotar(false, "Se cortó: ${e.message}")
++                registrar(ctx, Log.getStackTraceString(e))
+             } finally {
++                Assistant.prueba = ""
+                 Experimento.fijar(ctx, antes)
+-                Assistant.recargarModelo()
++                if (!Assistant.recargarModelo()) registrar(ctx, "no pude reiniciar el motor para reponer «$antes»: estaba ocupado")
+                 corriendo = false
+             }
+-            Assistant.avisar(informe.toString())
++            val resumen = RegistroPrueba.resumen(cortada, aprobadas, falladas, (SystemClock.elapsedRealtime() - inicio) / 1000)
++            registrar(ctx, resumen)
++            Assistant.avisar(resumen + "\n" + informe)
+             Medidor.compartir(ctx)
+         }.start()
+     }
+ 
+     internal fun esperarMotor(viejo: String) {
+-        Assistant.recargarModelo()
+-        val limite = SystemClock.elapsedRealtime() + 300_000
++        // Si el motor se está cargando o respondiendo, el reinicio se rechaza: se espera y se vuelve a pedir
++        var limite = SystemClock.elapsedRealtime() + 300_000
++        var anterior = Diagnostico.proceso(Engine.PORT).pid
++        while (!Assistant.recargarModelo()) {
++            check(SystemClock.elapsedRealtime() < limite) { "el motor siguió ocupado 5 minutos" }
++            SystemClock.sleep(1000)
++            anterior = Diagnostico.proceso(Engine.PORT).pid
++        }
++        limite = SystemClock.elapsedRealtime() + 300_000
+         while (true) {
+             SystemClock.sleep(1000)
+             val pid = Diagnostico.proceso(Engine.PORT).pid
+-            if (pid.isNotEmpty() && pid != viejo && Assistant.listo && !Assistant.calentando) return
++            if (pid.isNotEmpty() && pid != viejo && pid != anterior && Assistant.listo && !Assistant.calentando) return
+             check(SystemClock.elapsedRealtime() < limite) { "el motor no se reinició" }
+         }
+     }
+@@ -80,3 +127,15 @@ object Autoprueba {
+         anotar(tiempos.zipWithNext().all { (a, b) -> a.second <= b.first }, "cada una empezó al terminar la anterior")
+     }
+ }
++
++/** Textos de la autoprueba. Sin Android, para probarlos en la JVM. */
++object RegistroPrueba {
++    fun conPrefijo(prueba: String, estado: String) = if (prueba.isEmpty()) estado else "$prueba · $estado"
++
++    fun linea(texto: String, ahoraMs: Long): String =
++        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(ahoraMs)) + " " + texto + "\n"
++
++    fun resumen(cortada: Boolean, aprobadas: Int, falladas: Int, segundos: Long) =
++        "Autoprueba " + (if (cortada) "INTERRUMPIDA" else "TERMINADA") +
++            ": $aprobadas aprobadas, $falladas fallidas, en $segundos s."
++}
+diff --git a/app/src/main/java/com/octavo/jarvis/Commands.kt b/app/src/main/java/com/octavo/jarvis/Commands.kt
+index f3ed83f..df2488b 100644
+--- a/app/src/main/java/com/octavo/jarvis/Commands.kt
++++ b/app/src/main/java/com/octavo/jarvis/Commands.kt
+@@ -204,7 +204,12 @@ object Commands {
+             return Reply("Experimento «$nombre». Reinicio el motor.", despues = { Assistant.recargarModelo() })
+         }
+         if (f == "comparativo") return Reply("Comparo normal, poll 0 y sin repack. Puede tardar 20 a 60 minutos: deja la pantalla encendida y no me escribas.", despues = { Comparativo.correr(ctx.applicationContext) })
+-        if (f == "autoprueba") return Reply("Hago todas las pruebas solo. Tarda varios minutos: deja la app abierta y no me escribas.", despues = { Autoprueba.correr(ctx.applicationContext) })
++        if (f == "ver autoprueba") return Reply(Autoprueba.verRegistro(ctx))
++        if (f == "autoprueba") {
++            if (Autoprueba.activa) return Reply("La autoprueba ya está en marcha. Escribe «ver autoprueba».")
++            Autoprueba.recibida(ctx.applicationContext)
++            return Reply("Hago todas las pruebas solo. Tarda varios minutos: deja la app abierta. Para ver el avance, «ver autoprueba».", despues = { Autoprueba.correr(ctx.applicationContext) })
++        }
+         if (f == "ver motor") return Reply(Diagnostico.motor(Experimento.actual(ctx)))
+         if (f == "benchmark hilos") return Reply("Comparo 4/6 contra 6/6 dos veces cada uno. Tarda unos 15 minutos; deja la app abierta y no me escribas.", despues = { Medidor.bancoHilos(ctx.applicationContext) })
+         if (f == "exportar mediciones") return Reply("Abro el menú para compartir las mediciones.", despues = { Medidor.compartir(ctx.applicationContext) })
+diff --git a/app/src/main/java/com/octavo/jarvis/Medidor.kt b/app/src/main/java/com/octavo/jarvis/Medidor.kt
+index 7c405a8..aa8d709 100644
+--- a/app/src/main/java/com/octavo/jarvis/Medidor.kt
++++ b/app/src/main/java/com/octavo/jarvis/Medidor.kt
+@@ -106,8 +106,8 @@ object Medidor {
+     }
+ 
+     /** Mismas preguntas, sin historial ni memoria. Pasada 1: texto nuevo para el motor; pasada 2: repetido (caché). */
+-    fun banco(ctx: Context, despues: () -> Unit = {}) {
+-        if (corriendo) return
++    fun banco(ctx: Context, despues: () -> Unit = {}): Boolean {
++        if (corriendo) return false                  // ya hay otra medición: «despues» no se llamará
+         corriendo = true
+         Thread {
+             val mensaje = try {
+@@ -133,6 +133,7 @@ object Medidor {
+             Assistant.avisar(mensaje)
+             despues()
+         }.start()
++        return true
+     }
+ 
+     /** Compara 4/6 y 6/6 en orden A-B-B-A (compensa el calentamiento) y repone tu ajuste. */
+diff --git a/app/src/test/java/com/octavo/jarvis/RegistroPruebaTest.kt b/app/src/test/java/com/octavo/jarvis/RegistroPruebaTest.kt
+new file mode 100644
+index 0000000..bee4234
+--- /dev/null
++++ b/app/src/test/java/com/octavo/jarvis/RegistroPruebaTest.kt
+@@ -0,0 +1,12 @@
++package com.octavo.jarvis
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class RegistroPruebaTest {
++    @Test fun elProgresoNoSeTapa() =
++        assertEquals("Autoprueba 1/5 · Preparando el modelo…", RegistroPrueba.conPrefijo("Autoprueba 1/5", "Preparando el modelo…"))
++    @Test fun sinPruebaElEstadoNoCambia() = assertEquals("Jarvis listo", RegistroPrueba.conPrefijo("", "Jarvis listo"))
++    @Test fun resumenDistingueElCorte() =
++        assertEquals("Autoprueba INTERRUMPIDA: 3 aprobadas, 1 fallidas, en 90 s.", RegistroPrueba.resumen(true, 3, 1, 90))
++}
