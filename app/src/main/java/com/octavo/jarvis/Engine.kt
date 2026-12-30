@@ -18,9 +18,13 @@ object Engine {
      * Contexto según la RAM del teléfono (el caché del modelo crece con el contexto): así rinde al máximo sin que Android
      * cierre la app por falta de memoria. Se puede forzar con el comando «contexto 16384» (y volver con «contexto automático»).
      */
-    fun calcularContexto(ctx: Context): Int {
+    fun calcularContexto(ctx: Context): Int = contextoPara(ctx).also { contexto = it }
+
+    /** El contexto que corresponde, sin tocar el del motor en marcha. */
+    fun contextoPara(ctx: Context): Int {
+        var n: Int
         val manual = Ajustes.contextoManual(ctx)
-        contexto = if (manual >= 2048) manual else {
+        n = if (manual >= 2048) manual else {
             val mi = android.app.ActivityManager.MemoryInfo()
             (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
             val gb = mi.totalMem / 1_073_741_824.0
@@ -33,9 +37,9 @@ object Engine {
         }
         if (manual < 2048) {      // con un modelo más grande queda menos RAM para el contexto
             val g = modeloActual(ctx).gb.takeIf { it > 0 } ?: (modelFile(ctx).length() / 1e9)
-            if (g >= 4.5) contexto = minOf(contexto, 8192) else if (g >= 2.2) contexto = minOf(contexto, 16384)
+            if (g >= 4.5) n = minOf(n, 8192) else if (g >= 2.2) n = minOf(n, 16384)
         }
-        return contexto
+        return n
     }
     private const val MODEL_NAME = "modelo.gguf"
 
@@ -128,6 +132,13 @@ object Engine {
     @Volatile var arranque = Ensayo.hilos(null, null, false)
         private set
 
+    /** Cuántas veces se lanzó el servidor: sirve para saber si su caché está vacía. */
+    @Volatile var arranques = 0
+        private set
+
+    /** Arranque cuya caché ya se usó (conversación o calentamiento). */
+    @Volatile var arranqueUsado = -1
+
     @Synchronized
     fun start(ctx: Context) {
         if (proc?.isAlive == true) return
@@ -165,6 +176,8 @@ object Engine {
             args.add("--poll"); args.add("50")
             // Sin la página web integrada del servidor: menos memoria y nada expuesto (solo usamos la API)
             args.add("--no-webui")
+            // Sin la pasada en vacío al cargar: la primera petición real (calentamiento) ya recorre el modelo
+            args.add("--no-warmup")
             // Si la conversación llena el contexto, descarta lo más viejo y sigue escribiendo (respuestas sin límite)
             args.add("--context-shift")
             // Reutiliza trozos de caché aunque el prefijo cambie un poco (menos relectura del prompt)
@@ -184,9 +197,10 @@ object Engine {
         pb.redirectErrorStream(true)
         val p = pb.start()
         proc = p
+        arranques++
         // Prioridad MÁXIMA permanente (nice -8) para todos los hilos del servidor, o la de antes si se pidió ("prioridad baja").
         // El servidor crea hilos al cargar el modelo y otra vez al generar: se reaplica cada 0,5 s durante el primer minuto
-        // y cada 4 s mientras el proceso viva; además, cada respuesta la reaplica antes de empezar (ver Chat.stream).
+        // y cada 15 s mientras el proceso viva; además, cada respuesta la reaplica antes de empezar (ver Chat.stream).
         val nice = when {
             Ajustes.prioridadMaxima(ctx) -> Hilos.PRIORIDAD_MAX
             Ajustes.prioridadBaja(ctx) -> 9
@@ -198,7 +212,7 @@ object Engine {
                     val t0 = System.currentTimeMillis()
                     while (p.isAlive) {
                         priorizar(p, nice)
-                        Thread.sleep(if (System.currentTimeMillis() - t0 < 60_000L) 500L else 4_000L)
+                        Thread.sleep(if (System.currentTimeMillis() - t0 < 60_000L) 500L else 15_000L)
                     }
                 } catch (_: Exception) {
                 }
@@ -234,7 +248,7 @@ object Engine {
                 c.connectTimeout = 1000; c.readTimeout = 1000
                 if (c.responseCode == 200) { ultimaCargaMs = System.currentTimeMillis() - desde; return true }
             } catch (_: Exception) {}
-            Thread.sleep(1000)
+            Thread.sleep(250)
         }
         return false
     }
@@ -278,6 +292,7 @@ object Engine {
      * llama-server seguía con ~2 GB de RAM y el puerto ocupado). Solo ve y cierra procesos de la propia app.
      * Llamar al iniciar el proceso, antes de arrancar el motor.
      */
+    @Synchronized
     fun matarHuerfanos() {
         if (proc?.isAlive == true) return
         try {

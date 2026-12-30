@@ -35,12 +35,16 @@ object EngineManager {
 
     private var limpio = false
 
+    @Synchronized
+    private fun limpiarUnaVez() {
+        if (limpio) return
+        Engine.matarHuerfanos()
+        limpio = true
+    }
+
     fun iniciar(ctx: Context) {
         appCtx = ctx.applicationContext
-        if (!limpio) {
-            limpio = true
-            Thread { Engine.matarHuerfanos() }.start()   // restos de una ejecución anterior (RAM y puerto ocupados)
-        }
+        Thread { limpiarUnaVez() }.start()   // restos de una ejecución anterior (RAM y puerto ocupados)
     }
 
     /** Alguien necesita el motor: cancela el apagado programado. */
@@ -61,6 +65,10 @@ object EngineManager {
 
     @Volatile private var vigilando = false
 
+    /** Tras liberar por falta de memoria, el vigilante no recarga el modelo hasta esta hora. */
+    @Volatile private var pausaVigilanteHasta = 0L
+    private const val PAUSA_MEMORIA_MS = 5 * 60_000L
+
     /**
      * Lo llama el servicio cada minuto: si el motor murió (por ejemplo, Android lo cerró) y debe estar siempre listo,
      * lo levanta en segundo plano para que la próxima pregunta no espere.
@@ -68,11 +76,12 @@ object EngineManager {
     fun vigilar(ctx: Context) {
         if (Ajustes.minutosInactivo(ctx) != 0) return   // el usuario eligió apagarlo por inactividad
         if (!Assistant.listo || Assistant.ocupado || vigilando) return
+        if (android.os.SystemClock.elapsedRealtime() < pausaVigilanteHasta) return
         if (Termico.nivel(ctx) >= Termico.CRITICO) return   // con el teléfono muy caliente no se levanta el motor en segundo plano
         vigilando = true
         Thread {
             try {
-                asegurar(ctx)
+                if (asegurar(ctx) && Termico.permiteFondo(ctx)) Assistant.prepararCache()
             } finally {
                 vigilando = false
             }
@@ -83,7 +92,10 @@ object EngineManager {
     fun reiniciarYa(ctx: Context) {
         apagarYa()
         Thread {
-            if (asegurar(ctx) { Assistant.estado("Reiniciando el motor con tu ajuste…") }) Assistant.estado("Jarvis listo")
+            if (asegurar(ctx) { Assistant.estado("Reiniciando el motor con tu ajuste…") }) {
+                Assistant.estado("Jarvis listo")
+                Assistant.prepararCache()
+            }
         }.start()
     }
 
@@ -92,6 +104,8 @@ object EngineManager {
         main.post {
             val enUso = synchronized(lockUso) { usos > 0 }
             if (!enUso) {
+                pausaVigilanteHasta = android.os.SystemClock.elapsedRealtime() + PAUSA_MEMORIA_MS
+                Motores.detenerTodos()
                 Engine.stop()
                 // OJO: NO se detiene el servicio. Sin servicio en primer plano el proceso pierde su prioridad y Android lo cierra
                 // entero (conversación incluida). El motor se vuelve a levantar solo en la siguiente pregunta (asegurar).
@@ -104,6 +118,7 @@ object EngineManager {
     /** Apaga el motor ya (botón Detener de la notificación). */
     fun apagarYa() {
         main.removeCallbacks(apagar)
+        Motores.detenerTodos()
         Engine.stop()
     }
 
@@ -125,13 +140,14 @@ object EngineManager {
         return synchronized(lockArranque) {
             val c = ctx.applicationContext
             appCtx = c
+            limpiarUnaVez()      // nunca dar por bueno un motor huérfano que se va a cerrar
             if (saludable()) return@synchronized true
             var listo = false
             for (intento in 1..2) {
                 estado(if (intento == 1) "Despertando el motor…" else "Reintentando el motor…")
                 if (intento == 2) {
                     Engine.stop()
-                    Thread.sleep(2000)
+                    Thread.sleep(500)
                     Engine.marcarSiArgumentoRechazado()   // si falló por una opción opcional, el reintento va en modo básico
                 }
                 Engine.start(c)

@@ -234,6 +234,7 @@ object Chat {
                 throw Exception("El modelo no devolvió texto (motivo: ${fin.ifEmpty { "desconocido" }}).")
             }
             medida.completa = true
+            if (perfil.puerto == Engine.PORT) Engine.arranqueUsado = Engine.arranques
         } finally {
             enCurso.remove(hilo)
             medida.terminar()

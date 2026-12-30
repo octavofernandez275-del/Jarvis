@@ -49,6 +49,13 @@ object Agente {
 
     /** El chat del usuario lo pide: la tarea en curso suelta el motor y se reintenta después. */
     @Volatile var cederMotor = false
+    @Volatile private var hiloModelo: Thread? = null
+
+    /** El chat pide el motor: corta la petición del agente aunque todavía no haya llegado ningún token. */
+    fun ceder() {
+        cederMotor = true
+        hiloModelo?.let { Chat.cortar(it) }
+    }
 
     private val rxUrl = Regex("""https?://\S+""")
     private val rxSugerir = Regex("""^(?:sugiere|sugerime|sugiereme|analiza mis (?:tareas|pendientes)|sugerir tareas)""")
@@ -113,7 +120,7 @@ object Agente {
             ejecutar(ctx, propia.id)
             return
         }
-        if (Ajustes.curiosidad(ctx) && Ajustes.seguimientosRestantes(ctx) > 0) {
+        if (Ajustes.curiosidad(ctx) && Ajustes.seguimientosRestantes(ctx) > 0 && Termico.permiteFondo(ctx)) {
             val idea = todas.filter { it.estado == Tareas.PENDIENTE && it.sugerida && planear(it.titulo).tipo == INVESTIGAR }
                 .minByOrNull { it.creada } ?: return
             Ajustes.gastarSeguimiento(ctx)
@@ -151,7 +158,7 @@ object Agente {
                 IMAGEN -> imagen(ctx, t, plan.dato)
                 LEER -> {
                     log(ctx, id, "Leyendo la página…")
-                    val texto = Web.mejoresPasajes(Web.textoPrincipal(Web.get(plan.dato)), listOf(t.titulo), PRESUPUESTO_FUENTES)
+                    val texto = Web.mejoresPasajes(Web.textoPrincipal(Web.get(plan.dato)), listOf(t.titulo), presupuestoFuentes(ctx))
                     if (texto.length < 150) throw Exception("la página casi no tiene texto")
                     terminarConResumen(ctx, t, listOf(Fuente(plan.dato, plan.dato, texto)), emptyList())
                 }
@@ -317,7 +324,8 @@ object Agente {
 
     /** Caracteres de fuentes que caben en el contexto (~11 000 de ~24 000) dejando lugar a instrucciones y respuesta. */
     private val EXT_NO_TEXTO = setOf("pdf", "jpg", "jpeg", "png", "gif", "webp", "mp3", "mp4", "zip", "docx", "xlsx", "pptx")
-    private const val PRESUPUESTO_FUENTES = 12_000   // fijo: leer prompts enormes en el teléfono tardaría minutos
+    // Tope de texto de fuentes: nunca más de 12 000 letras y, con contexto chico, lo que deja lugar para responder
+    private fun presupuestoFuentes(ctx: Context) = minOf(12_000, Engine.contextoPara(ctx) * 9 / 4)
 
     /**
      * Busca con TODOS los buscadores a la vez (DuckDuckGo, Bing, Mojeek, Wikipedia es/en), ordena por relevancia,
@@ -343,7 +351,7 @@ object Agente {
             }
         }
         log(ctx, id, "Encontré ${web.size} resultados; leyendo los mejores…")
-        val porFuente = (PRESUPUESTO_FUENTES / maxFuentes).coerceAtLeast(1200)
+        val porFuente = (presupuestoFuentes(ctx) / maxFuentes).coerceAtLeast(1200)
         val fuentes = ArrayList<Fuente>()
         // 0) Si pide algo reciente, titulares de noticias como una fuente más
         if (Web.esUrgente(q)) try {
@@ -907,13 +915,23 @@ object Agente {
             if (++espera > 450) throw Exception("el motor estuvo ocupado demasiado tiempo")
         }
         cederMotor = false
+        val hilo = Thread.currentThread()
+        Chat.reanudar(hilo)
         EngineManager.retener()
         try {
             if (!EngineManager.asegurar(ctx)) throw Exception("el motor no está listo")
+            hiloModelo = hilo
+            if (cederMotor || Assistant.ocupado) throw Cancelacion()
             return Chat.completar(mensajes, maxTokens, 0.3, esquema) {
                 if (cederMotor || cancelarId == id) throw Cancelacion()
             }
+        } catch (e: Exception) {
+            // Una conexión cortada a propósito es una pausa, no un fallo de la tarea
+            if (cederMotor || cancelarId == id) throw Cancelacion()
+            throw e
         } finally {
+            hiloModelo = null
+            Chat.reanudar(hilo)
             EngineManager.soltar()
         }
     }

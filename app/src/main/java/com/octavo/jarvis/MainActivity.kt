@@ -581,6 +581,7 @@ class MainActivity : Activity(), Assistant.Ui {
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
         pintarEstado(Assistant.estadoTexto)
         manosLibres(HandsFree.activo)
+        pulso?.resume()
         EngineManager.retener()                       // mientras la pantalla está visible, el motor no se apaga
         JarvisService.iniciar(this, HandsFree.activo) // servicio en primer plano (solo se puede arrancar con la app visible)
         if (Assistant.modeloListo) habilitar()
@@ -590,6 +591,8 @@ class MainActivity : Activity(), Assistant.Ui {
     override fun onStop() {
         super.onStop()
         tic.removeCallbacks(actualizarPaneles)
+        pulso?.pause()
+        pulsoManos?.pause()
         Assistant.guardarTranscript(true)        // al salir queda guardado lo que se veía (por si Android cierra la app)
         Assistant.visible = false
         Assistant.ui = null

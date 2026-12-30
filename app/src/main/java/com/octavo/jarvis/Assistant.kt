@@ -190,7 +190,6 @@ object Assistant {
                 }
                 modeloListo = true
                 main.post { ui?.habilitar() }     // ya se puede escribir mientras el motor carga
-                Thread.sleep(600)                 // deja que la pantalla termine de dibujarse antes de la carga pesada
                 if (EngineManager.asegurar(app) { estado("Cargando el motor… ya puedes escribir, respondo apenas termine") }) {
                     listo = true
                     Ajustes.fijarModeloBueno(app, Ajustes.modeloElegido(app))
@@ -227,7 +226,14 @@ object Assistant {
         private set
     @Volatile private var envioDuranteCalentamiento = false
 
+    /** Prepara la caché solo si este arranque del motor todavía no atendió nada. */
+    fun prepararCache() {
+        if (!ocupado && Engine.arranques != Engine.arranqueUsado) calentarMotor()
+    }
+
+    @Synchronized
     private fun calentarMotor() {
+        if (calentando) return
         calentando = true
         Thread {
             try {
@@ -235,8 +241,13 @@ object Assistant {
                 estado("Preparando el modelo…")
                 val inicio = SystemClock.elapsedRealtime()
                 // con un mensaje de usuario: hay plantillas (Qwen) que rechazan una conversación que solo trae el sistema
-                Medidor.comoOrigen("calentamiento") { Chat.corto(listOf("system" to systemPrompt(), "user" to "hola"), 1) }
-                if (!ocupado) estado("Jarvis listo")          // no tapar el estado de una respuesta que ya empezó
+                // Se adelanta también el historial guardado (mismo recorte que una pregunta real), salvo con calor o ahorro
+                val previo = runCatching { history.toList() }.getOrDefault(emptyList())
+                    .takeIf { it.lastOrNull()?.first == "assistant" && Termico.permiteFondo(app) }.orEmpty()
+                val msgs = listOf("system" to systemPrompt()) + Compresor.historia(previo + ("user" to "hola"))
+                Medidor.comoOrigen("calentamiento") { Chat.corto(msgs, 1) }
+                if (!ocupado) estado("Jarvis listo · motor %.1f s · preparación %.1f s".format(
+                    Engine.ultimaCargaMs / 1000f, (SystemClock.elapsedRealtime() - inicio) / 1000f))          // no tapar el estado de una respuesta que ya empezó
             } catch (e: Exception) {
                 if (!ocupado) estado("Jarvis listo (sin preparar: ${e.message})")
             } finally {
@@ -301,8 +312,12 @@ object Assistant {
     fun despertar() {
         if (!listo || arrancando) return
         Thread {
-            if (EngineManager.asegurar(app) { estado(it) }) { estado("Jarvis listo"); calentarMotor() }
-            else estado("El motor no arrancó:\n" + Engine.lastLog())
+            if (EngineManager.asegurar(app) { estado(it) }) {
+                // Calentar con el motor ya usado pisaría la caché de la conversación: solo tras un arranque nuevo
+                if (!ocupado && !calentando) {
+                    if (Engine.arranques != Engine.arranqueUsado) prepararCache() else estado("Jarvis listo")
+                }
+            } else estado("El motor no arrancó:\n" + Engine.lastLog())
         }.start()
     }
 
@@ -501,7 +516,7 @@ object Assistant {
             } catch (_: Exception) { falloWeb[0] = true }
         }.also { it.isDaemon = true; it.start() } else null
         generando = true
-        Agente.cederMotor = true                    // si una tarea está usando el motor, lo suelta para atenderte
+        Agente.ceder()                              // si una tarea está usando el motor, lo suelta para atenderte
         renovarSueno()                              // CPU despierta mientras piensa
         EngineManager.retener()
         Thread {
