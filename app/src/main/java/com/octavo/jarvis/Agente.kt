@@ -113,6 +113,8 @@ object Agente {
         if (!Ajustes.piloto(ctx)) return
         if (!Assistant.listo || Assistant.ocupado || HandsFree.activo) return
         if (!bateriaOk(ctx)) return
+        val ahora = Recursos.muestrear(ctx)
+        if (ahora.bajaMemoria || ahora.termico >= Termico.CALIENTE) return     // la tarea espera: nada se pierde
         val todas = Tareas.todas(ctx)
         if (todas.any { it.estado == Tareas.EN_CURSO }) return
         val propia = todas.filter { it.estado == Tareas.PENDIENTE && !it.sugerida }.minByOrNull { it.creada }

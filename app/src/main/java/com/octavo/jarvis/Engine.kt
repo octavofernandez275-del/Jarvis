@@ -24,10 +24,9 @@ object Engine {
     fun contextoPara(ctx: Context): Int {
         val manual = Ajustes.contextoManual(ctx)
         if (manual >= 2048) return manual // respetar siempre el ajuste explícito
-        val mi = android.app.ActivityManager.MemoryInfo()
-        (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
-        val totalMb = mi.totalMem / 1_048_576L
-        val libreMb = mi.availMem / 1_048_576L
+        val ram = Recursos.muestrear(ctx)
+        val totalMb = ram.ramTotalMb
+        val libreMb = ram.ramLibreMb
         val modeloBytes = modelFile(ctx).length()
         val gbModelo = modeloActual(ctx).gb.takeIf { it > 0 } ?: (modeloBytes / 1e9)
         val base = when {
@@ -180,7 +179,9 @@ object Engine {
             // Reutiliza trozos de caché aunque el prefijo cambie un poco (menos relectura del prompt)
             args.add("--cache-reuse"); args.add("256")
             // RAM libre de sobra: fija el modelo en memoria para que Android no lo expulse (primer token sin esperas)
-            if (ramHolgada(ctx)) args.add("--mlock")
+            // «--mlock» ya no existe en llama.cpp b13119 (tumbaba el arranque): ahora es «--load-mode»
+            if (ramHolgada(ctx)) { args.add("--load-mode"); args.add("mmap+mlock") }
+            args.addAll(MemoriaMotor.argumentos(Recursos.muestrear(ctx).ramTotalMb))
             // Opciones que se prueban con comandos ("lote 1024", "flash on"); por defecto no se tocan
             val lote = Ajustes.lote(ctx)
             if (lote > 0) { args.add("-ub"); args.add(lote.toString()); if (lote > 2048) { args.add("-b"); args.add(lote.toString()) } }

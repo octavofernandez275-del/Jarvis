@@ -115,6 +115,7 @@ object Motores {
         )
         val tb = Ajustes.hilosLecturaEfectivos(ctx)
         if (tb > 0) { args.add("-tb"); args.add(tb.toString()) }
+        args.addAll(MemoriaMotor.argumentos(Recursos.muestrear(ctx).ramTotalMb))
         val pb = ProcessBuilder(args)
         pb.redirectErrorStream(true)
         val p = pb.start()

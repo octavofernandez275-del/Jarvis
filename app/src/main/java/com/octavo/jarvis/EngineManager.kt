@@ -78,6 +78,12 @@ object EngineManager {
      * lo levanta en segundo plano para que la próxima pregunta no espere.
      */
     fun vigilar(ctx: Context) {
+        // Desde Android 14 onTrimMemory ya no avisa en los niveles críticos: se pregunta aquí, cada minuto
+        if (Recursos.muestrear(ctx).bajaMemoria) {
+            if (!Assistant.visible && !HandsFree.activo && !Assistant.ocupado && !Autoprueba.activa && !Optimizador.activa &&
+                android.os.SystemClock.elapsedRealtime() >= pausaVigilanteHasta) liberarPorMemoria()
+            return                                      // sin memoria nunca se carga el modelo en segundo plano
+        }
         if (Ajustes.minutosInactivo(ctx) != 0) return   // el usuario eligió apagarlo por inactividad
         if (!Assistant.listo || Assistant.ocupado || vigilando) return
         if (android.os.SystemClock.elapsedRealtime() < pausaVigilanteHasta) return

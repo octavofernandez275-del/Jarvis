@@ -1,6 +1,5 @@
 package com.octavo.jarvis
 
-import android.app.ActivityManager
 import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.Drawable
@@ -42,14 +41,11 @@ class MarcoHud(private val densidad: Float, private val acento: Int = ReactorVie
 class DatosEquipo(val ram: Int, val disco: Int, val libreGb: Double, val bateria: Int, val grados: Float) {
     companion object {
         fun leer(ctx: Context): DatosEquipo {
-            val m = ActivityManager.MemoryInfo()
-            (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(m)
+            val m = Recursos.muestrear(ctx)
             val s = StatFs(ctx.filesDir.path)
-            val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
             return DatosEquipo(
-                (100 - m.availMem * 100 / m.totalMem).toInt(), (100 - s.availableBytes * 100 / s.totalBytes).toInt(),
-                s.availableBytes / 1e9, bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY),
-                Termico.temperaturaBateria(ctx)
+                (100 - m.ramLibreMb * 100 / maxOf(1L, m.ramTotalMb)).toInt(), (100 - s.availableBytes * 100 / s.totalBytes).toInt(),
+                s.availableBytes / 1e9, m.bateria, m.tempC
             )
         }
     }
@@ -64,7 +60,7 @@ class MedidoresView(context: Context) : View(context) {
     override fun onDraw(c: Canvas) {
         val d = datos ?: return
         val w = width.toFloat()
-        val fila = height / 4.6f
+        val fila = height / 5.05f
         p.style = Paint.Style.FILL; p.color = ReactorView.AZUL_CLARO; p.typeface = Typeface.DEFAULT_BOLD
         p.textSize = fila * 0.55f; p.textAlign = Paint.Align.LEFT
         c.drawText("ESTADO DEL SISTEMA  »", w * 0.05f, fila * 0.65f, p)
@@ -125,10 +121,11 @@ object Clima {
 
     @Volatile private var ultimo: Parte? = null
     @Volatile private var cuando = 0L
+    @Volatile private var falloEn = 0L
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("clima", Context.MODE_PRIVATE)
     fun ciudad(ctx: Context): String = prefs(ctx).getString("ciudad", "").orEmpty()
-    fun fijarCiudad(ctx: Context, c: String) { prefs(ctx).edit().putString("ciudad", c.trim()).apply(); ultimo = null; cuando = 0L }
+    fun fijarCiudad(ctx: Context, c: String) { prefs(ctx).edit().putString("ciudad", c.trim()).apply(); ultimo = null; cuando = 0L; falloEn = 0L }
 
     fun icono(codigo: Int) = when (codigo) {
         0 -> "☀"; 1, 2 -> "⛅"; 3 -> "☁"; 45, 48 -> "🌫"; in 71..77, 85, 86 -> "❄"; in 95..99 -> "⛈"; else -> "🌧"
@@ -148,6 +145,7 @@ object Clima {
         val ciudad = ciudad(ctx)
         if (ciudad.isEmpty()) return null
         ultimo?.let { if (System.currentTimeMillis() - cuando < 30 * 60_000) return it }
+        if (System.currentTimeMillis() - falloEn < 5 * 60_000) return null   // sin conexión: no insistir cada 10 s
         return try {
             val g = json("https://geocoding-api.open-meteo.com/v1/search?count=1&language=es&name=" + URLEncoder.encode(ciudad, "UTF-8"))
                 .getJSONArray("results").getJSONObject(0)
@@ -165,6 +163,7 @@ object Clima {
             Parte(g.getString("name"), Math.round(ahora.getDouble("temperature_2m")).toInt(), icono(codigo), texto(codigo), dias)
                 .also { ultimo = it; cuando = System.currentTimeMillis() }
         } catch (e: Exception) {
+            falloEn = System.currentTimeMillis()
             null
         }
     }

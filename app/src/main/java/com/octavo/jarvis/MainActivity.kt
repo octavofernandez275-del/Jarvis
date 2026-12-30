@@ -242,7 +242,7 @@ class MainActivity : Activity(), Assistant.Ui {
         }
 
         recursos = rotulo("", 11f, Color.WHITE).apply { setOnClickListener { detalleRecursos() } }
-        val apagar = Button(this).apply { text = "⏻"; setOnClickListener { confirmarApagado() } }
+        val apagar = Button(this).apply { text = "✕"; setOnClickListener { confirmarApagado() } }
         Tema.circulo(apagar, ReactorView.AZUL, tam = 32)
         val abajo = fila().apply {
             background = marco()
