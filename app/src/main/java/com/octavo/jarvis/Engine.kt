@@ -22,24 +22,21 @@ object Engine {
 
     /** El contexto que corresponde, sin tocar el del motor en marcha. */
     fun contextoPara(ctx: Context): Int {
-        var n: Int
         val manual = Ajustes.contextoManual(ctx)
-        n = if (manual >= 2048) manual else {
-            val mi = android.app.ActivityManager.MemoryInfo()
-            (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
-            val gb = mi.totalMem / 1_073_741_824.0
-            when {
-                gb >= 10.5 -> 32768
-                gb >= 6.5 -> 16384
-                gb >= 4.5 -> 8192
-                else -> 4096
-            }
+        if (manual >= 2048) return manual // respetar siempre el ajuste explícito
+        val mi = android.app.ActivityManager.MemoryInfo()
+        (ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
+        val totalMb = mi.totalMem / 1_048_576L
+        val libreMb = mi.availMem / 1_048_576L
+        val modeloBytes = modelFile(ctx).length()
+        val gbModelo = modeloActual(ctx).gb.takeIf { it > 0 } ?: (modeloBytes / 1e9)
+        val base = when {
+            totalMb >= 10_500 -> 32768
+            totalMb >= 6_500 -> 16384
+            totalMb >= 4_500 -> 8192
+            else -> 4096
         }
-        if (manual < 2048) {      // con un modelo más grande queda menos RAM para el contexto
-            val g = modeloActual(ctx).gb.takeIf { it > 0 } ?: (modelFile(ctx).length() / 1e9)
-            if (g >= 4.5) n = minOf(n, 8192) else if (g >= 2.2) n = minOf(n, 16384)
-        }
-        return n
+        return PoliticaContextoMotor.elegir(base, libreMb, gbModelo)
     }
     private const val MODEL_NAME = "modelo.gguf"
 
@@ -239,16 +236,31 @@ object Engine {
         private set
 
     fun waitReady(timeoutMs: Long = 180_000): Boolean {
-        val desde = System.currentTimeMillis()
-        val end = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < end) {
+        val desde = android.os.SystemClock.elapsedRealtime()
+        val end = desde + timeoutMs
+        while (android.os.SystemClock.elapsedRealtime() < end) {
             if (proc?.isAlive != true) return false
-            try {
-                val c = URL("http://127.0.0.1:$PORT/health").openConnection() as HttpURLConnection
-                c.connectTimeout = 1000; c.readTimeout = 1000
-                if (c.responseCode == 200) { ultimaCargaMs = System.currentTimeMillis() - desde; return true }
-            } catch (_: Exception) {}
-            Thread.sleep(250)
+            val c = try {
+                URL("http://127.0.0.1:$PORT/health").openConnection() as HttpURLConnection
+            } catch (_: Exception) { null }
+            val listo = try {
+                if (c == null) false else {
+                    c.connectTimeout = 700
+                    c.readTimeout = 700
+                    c.responseCode == 200
+                }
+            } catch (_: Exception) {
+                false
+            } finally {
+                c?.disconnect()
+            }
+            if (listo) {
+                ultimaCargaMs = android.os.SystemClock.elapsedRealtime() - desde
+                return true
+            }
+            // Sondeo rápido al principio; luego espaciarlo para no competir con la carga del GGUF.
+            val transcurrido = android.os.SystemClock.elapsedRealtime() - desde
+            Thread.sleep(if (transcurrido < 15_000L) 200L else 500L)
         }
         return false
     }

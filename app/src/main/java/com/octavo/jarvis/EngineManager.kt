@@ -25,10 +25,13 @@ object EngineManager {
     private var usos = 0
 
     private val apagar = Runnable {
+        val c = appCtx
         val enUso = synchronized(lockUso) { usos > 0 }
-        if (!enUso) {
+        // Revalidar la preferencia evita que un apagado antiguo sobreviva a «mantener activo».
+        val minutos = c?.let { Ajustes.minutosInactivo(it) } ?: 0
+        if (!enUso && minutos > 0) {
             Engine.stop()
-            appCtx?.let { JarvisService.detener(it) }
+            c?.let { JarvisService.detener(it) }
             Assistant.estado("Motor en reposo. Se enciende solo cuando le hables.")
         }
     }
@@ -60,6 +63,7 @@ object EngineManager {
             usos == 0
         }
         val min = appCtx?.let { Ajustes.minutosInactivo(it) } ?: 0
+        main.removeCallbacks(apagar)
         if (libre && min > 0) main.postDelayed(apagar, min * 60_000L)
     }
 
@@ -123,13 +127,19 @@ object EngineManager {
     }
 
     /** ¿El servidor ya responde? */
-    private fun saludable(): Boolean = try {
-        val c = URL("http://127.0.0.1:${Engine.PORT}/health").openConnection() as HttpURLConnection
-        c.connectTimeout = 800
-        c.readTimeout = 800
-        c.responseCode == 200
-    } catch (e: Exception) {
-        false
+    private fun saludable(): Boolean {
+        val c = try {
+            URL("http://127.0.0.1:${Engine.PORT}/health").openConnection() as HttpURLConnection
+        } catch (_: Exception) { return false }
+        return try {
+            c.connectTimeout = 800
+            c.readTimeout = 800
+            c.responseCode == 200
+        } catch (_: Exception) {
+            false
+        } finally {
+            c.disconnect()
+        }
     }
 
     /**
