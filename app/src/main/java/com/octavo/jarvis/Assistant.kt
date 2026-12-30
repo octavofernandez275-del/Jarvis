@@ -29,6 +29,7 @@ object Assistant {
     /** Lo que la pantalla debe implementar para mostrar cosas. Se llama siempre en el hilo principal. */
     interface Ui {
         fun texto(t: String)                  // texto nuevo de la conversación
+        fun borrador(t: String)               // respuesta a medio escribir ("" para quitarla)
         fun estado(s: String)                 // línea de estado
         fun escuchando(on: Boolean)           // el micrófono está (o no) escuchando
         fun parcial(t: String)                // dictado en curso ("" para limpiar)
@@ -100,6 +101,7 @@ object Assistant {
         }
     }
     private fun siguiendoCentral() = ultimoCentral && SystemClock.elapsedRealtime() < ultimoCentralHasta
+    @Volatile private var hiloRespuesta: Thread? = null
     @Volatile private var genId = 0       // subirlo aborta la respuesta en curso
     private var pending: String? = null   // dictado que llegó mientras se cancelaba la respuesta anterior
     private val lock = Any()
@@ -356,6 +358,7 @@ object Assistant {
     /** Corta la voz y aborta la respuesta en curso (también ahorra batería). */
     fun interrupt() {
         genId++
+        hiloRespuesta?.let { Chat.cortar(it) }
         voiceOut.stop()
         HandsFree.alInterrumpir()
     }
@@ -503,6 +506,10 @@ object Assistant {
         EngineManager.retener()
         Thread {
             Hilos.maxima()
+            hiloRespuesta = Thread.currentThread()
+            Chat.reanudar(Thread.currentThread())
+            val textoEnVivo = !vozEnVivo && Ajustes.textoEnVivo(app)
+            var ultimoBorrador = 0L
             val reply = StringBuilder()
             var cancelado = false
             val t0 = SystemClock.elapsedRealtime()
@@ -569,6 +576,11 @@ object Assistant {
                     if (vozEnVivo) {                        // modo "en vivo": el texto aparece y se habla a medida que llega
                         emitir(t)
                         voiceOut.feed(ticket, t)
+                    } else if (textoEnVivo && SystemClock.elapsedRealtime() - ultimoBorrador >= 300) {
+                        // Borrador en pantalla mientras escribe; la voz y los controles siguen yendo al final
+                        ultimoBorrador = SystemClock.elapsedRealtime()
+                        val parcial = reply.toString()
+                        main.post { if (miGen == genId) ui?.borrador(parcial) }
                     }
                 }
                 // En problemas el central responde con temperatura baja (más exacto y menos creativo)
@@ -632,8 +644,12 @@ object Assistant {
             } catch (e: Cancelado) {
                 cancelado = !bucleCortado          // un bucle cortado por la metacognición no es una interrupción del usuario
             } catch (e: Exception) {
-                emitir("\n[error: ${e.message}]")
+                if (miGen != genId) cancelado = true else emitir("\n[error: ${e.message}]")
             }
+            if (miGen != genId && !bucleCortado) cancelado = true
+            hiloRespuesta = null
+            Chat.reanudar(Thread.currentThread())
+            main.post { ui?.borrador("") }
             if (bucleCortado) {
                 val limpio = Metacognicion.recortarBucle(reply.toString())
                 reply.setLength(0); reply.append(limpio)
@@ -708,9 +724,11 @@ object Assistant {
             hiloTranscript.execute {
                 try {
                     val f = archivoTranscript()
+                    if (copia == ultimaPantalla && f.exists()) return@execute
                     val tmp = File(app.filesDir, "pantalla.txt.tmp")
                     tmp.writeText(copia)
                     if (!tmp.renameTo(f)) { f.writeText(copia); tmp.delete() }
+                    ultimaPantalla = copia
                 } catch (_: Exception) {
                 }
             }
@@ -729,14 +747,20 @@ object Assistant {
     }
 
     /** Guarda los últimos mensajes de la conversación. */
+    @Volatile private var ultimoContexto = ""
+    @Volatile private var ultimaPantalla = ""
+
     private fun guardarContexto() {
         try {
             val arr = JSONArray()
             history.takeLast(HIST_KEEP).forEach { arr.put(JSONObject().put("r", it.first).put("c", it.second)) }
             val f = archivoContexto()
+            val s = arr.toString()
+            if (s == ultimoContexto && f.exists()) return
             val tmp = File(app.filesDir, "contexto.json.tmp")
-            tmp.writeText(arr.toString())
+            tmp.writeText(s)
             if (!tmp.renameTo(f)) { f.writeText(tmp.readText()); tmp.delete() }
+            ultimoContexto = s
         } catch (_: Exception) {
         }
     }

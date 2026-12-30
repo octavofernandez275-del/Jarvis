@@ -27,6 +27,15 @@ import android.widget.*
  * así la conversación y el manos libres siguen aunque esta pantalla se cierre.
  */
 class MainActivity : Activity(), Assistant.Ui {
+    private lateinit var medidores: MedidoresView
+    private lateinit var onda: GlifoHud
+    private lateinit var reloj: TextView
+    private lateinit var clima: TextView
+    private lateinit var recursos: TextView
+    private val tic = android.os.Handler(android.os.Looper.getMainLooper())
+    private val actualizarPaneles = object : Runnable {
+        override fun run() { refrescarPaneles(); tic.postDelayed(this, 10_000) }
+    }
     private lateinit var reactor: ReactorView
     private lateinit var status: TextView
     private lateinit var mensajes: LinearLayout
@@ -78,6 +87,7 @@ class MainActivity : Activity(), Assistant.Ui {
         Assistant.iniciar(this)
         window.statusBarColor = ReactorView.FONDO
         window.navigationBarColor = ReactorView.FONDO
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)   // la cabecera ya trae hora y batería
 
         reactor = ReactorView(this)
         status = TextView(this).apply {
@@ -121,79 +131,136 @@ class MainActivity : Activity(), Assistant.Ui {
             isVerticalScrollBarEnabled = false
             addView(mensajes)
         }
-        vacio = bienvenida()
+        vacio = ScrollView(this).apply { setBackgroundColor(0xF2030D1C.toInt()); addView(bienvenida()) }
         val centro = FrameLayout(this).apply {
             addView(scroll, FrameLayout.LayoutParams(-1, -1))
-            addView(vacio, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+            addView(vacio, FrameLayout.LayoutParams(-1, -1))
         }
 
-        // Barra de entrada: cápsula con el texto y dos botones redondos
         input = EditText(this).apply {
             hint = HINT
             isEnabled = false
             imeOptions = EditorInfo.IME_ACTION_SEND
-            maxLines = 4
-            textSize = 15.5f
+            maxLines = 1
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            textSize = 14f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.argb(185, 159, 232, 255))
-            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setPadding(dp(8), 0, dp(8), 0)
             background = null
         }
         micBtn = Button(this).apply { text = MIC; isEnabled = false }
-        sendBtn = Button(this).apply { text = "➤"; isEnabled = false }
-        Tema.circulo(micBtn, ReactorView.AZUL)
-        Tema.circulo(sendBtn, ReactorView.AZUL, lleno = true)
-        Tema.tactil(micBtn); Tema.tactil(sendBtn)
-        val fila1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(3), dp(6), dp(3))
-            background = Tema.caja(this@MainActivity, Tema.SUPERFICIE, Tema.transparente(ReactorView.AZUL, 110), 1, 28)
-            addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(micBtn, LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(4) })
-            addView(sendBtn, LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(6) })
-        }
-        // Barra inferior: cuatro pestañas iguales, ícono arriba y etiqueta debajo (ya no se cortan los nombres)
+        sendBtn = Button(this).apply { text = "➤ Enviar"; isEnabled = false }
         handsBtn = Button(this).apply { text = Tema.textoPestana("🎧", "Manos libres"); isEnabled = false }
-        batBtn = Button(this).apply { text = Tema.textoPestana("🔋", "Batería") }
-        val tareasBtn = Button(this).apply { text = Tema.textoPestana("📋", "Tareas") }
-        val boxeoBtn = Button(this).apply { text = Tema.textoPestana("🥊", "Boxeo") }
-        val modeloBtn = Button(this).apply { text = Tema.textoPestana("📥", "Modelo") }
-        val fila2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(10), dp(8), dp(10), dp(10))
-            addView(handsBtn, LinearLayout.LayoutParams(0, dp(54), 1f).apply { rightMargin = dp(6) })
-            addView(tareasBtn, LinearLayout.LayoutParams(0, dp(54), 1f).apply { rightMargin = dp(6) })
-            addView(boxeoBtn, LinearLayout.LayoutParams(0, dp(54), 1f).apply { rightMargin = dp(6) })
-            addView(modeloBtn, LinearLayout.LayoutParams(0, dp(54), 1f).apply { rightMargin = dp(6) })
-            addView(batBtn, LinearLayout.LayoutParams(0, dp(54), 1f))
-        }
+        batBtn = Button(this).apply { text = "🔋  Batería" }
+        Tema.circulo(micBtn, ReactorView.AZUL)
+        Tema.boton(sendBtn, ReactorView.AZUL, 90)
         Tema.pestana(handsBtn, ReactorView.AZUL)
-        Tema.pestana(batBtn, ReactorView.AZUL)
-        Tema.pestana(tareasBtn, ReactorView.AZUL)
-        Tema.pestana(boxeoBtn, ReactorView.ROJO)
-        Tema.pestana(modeloBtn, ReactorView.AZUL)
-        modeloBtn.setOnClickListener { startActivity(Intent(this, ModelosActivity::class.java)) }
-        boxeoBtn.setOnClickListener { val r = Boxeo.abrir(this); r.despues?.invoke() ?: Toast.makeText(this, r.texto, Toast.LENGTH_LONG).show() }
+        val detener = Button(this).apply { text = "■ Detener"; setOnClickListener { Assistant.interrupt() } }
+        Tema.boton(detener, ReactorView.ROJO, 70)
+        val mas = Button(this).apply { text = "+" }
+        Tema.circulo(mas, ReactorView.AZUL, tam = 36)
+        onda = GlifoHud(this, true).apply { background = marco(); setOnClickListener { onMicClick() } }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val caja = fila().apply {
+            background = marco()
+            setPadding(dp(5), 0, dp(8), 0)
+            addView(mas, LinearLayout.LayoutParams(dp(34), dp(34)))
+            addView(input, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        val entrada = fila().apply {
+            addView(onda, LinearLayout.LayoutParams(dp(64), -1))
+            addView(caja, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+            addView(micBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(handsBtn, LinearLayout.LayoutParams(dp(92), -1).apply { leftMargin = dp(4) })
+            addView(sendBtn, LinearLayout.LayoutParams(dp(94), -1).apply { leftMargin = dp(4) })
+            addView(detener, LinearLayout.LayoutParams(dp(98), -1).apply { leftMargin = dp(4) })
+        }
+
+        // Cabecera izquierda, centro con el reactor y fecha/clima a la derecha
+        val marca = fila().apply {
+            background = marco()
+            setPadding(dp(8), 0, dp(8), 0)
+            addView(GlifoHud(this@MainActivity, false), LinearLayout.LayoutParams(dp(30), dp(30)))
+            addView(rotulo("JARVIS\nAUTOPILOT 2.0", 12f, ReactorView.AZUL_CLARO), LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        medidores = MedidoresView(this).apply { background = marco() }
+        val izquierda = columna().apply {
+            addView(marca, LinearLayout.LayoutParams(-1, dp(40)))
+            addView(medidores, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        status.textSize = 10f
+        status.maxLines = 1
+        detalle.maxLines = 1
+        val centroArriba = columna().apply {
+            addView(rotulo("\\\\  ASISTENTE PERSONAL AVANZADO  //", 10.5f, ReactorView.AZUL))
+            addView(reactor, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(estadoFila, LinearLayout.LayoutParams(-1, -2))
+        }
+        estadoFila.setPadding(dp(4), 0, dp(4), 0)
+        reloj = rotulo("", 13f, Color.WHITE).apply { background = marco() }
+        clima = rotulo("", 12f, Color.WHITE).apply { background = marco(); setOnClickListener { elegirCiudad() } }
+        val derecha = columna().apply {
+            addView(reloj, LinearLayout.LayoutParams(-1, dp(40)))
+            addView(clima, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        val arriba = fila().apply {
+            addView(izquierda, LinearLayout.LayoutParams(0, -1, 0.30f))
+            addView(centroArriba, LinearLayout.LayoutParams(0, -1, 0.40f))
+            addView(derecha, LinearLayout.LayoutParams(0, -1, 0.30f))
+        }
+
+        // Chat y accesos rápidos
+        centro.background = marco()
+        centro.setPadding(dp(5), dp(4), dp(5), dp(4))
+        mas.setOnClickListener {
+            val ver = vacio.visibility != View.VISIBLE
+            vacio.visibility = if (ver) View.VISIBLE else View.GONE
+            if (ver) vacio.bringToFront()
+        }
+        val accesos = columna().apply { addView(rotulo("ACCESOS RÁPIDOS »", 10f, ReactorView.AZUL)) }
+        fun acceso(b: Button, accion: () -> Unit) {
+            Tema.boton(b, ReactorView.AZUL, 20)
+            b.textSize = 11.5f
+            b.gravity = Gravity.CENTER_VERTICAL
+            b.minHeight = 0; b.minimumHeight = 0
+            b.setOnClickListener { accion() }
+            accesos.addView(b, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(2) })
+        }
+        fun nuevo(t: String) = Button(this).apply { text = t }
+        acceso(nuevo("🧠  Modelos")) { startActivity(Intent(this, ModelosActivity::class.java)) }
+        acceso(nuevo("📋  Tareas")) { startActivity(Intent(this, TareasActivity::class.java)) }
+        acceso(nuevo("🎵  Música")) { abrirApp(Intent.CATEGORY_APP_MUSIC) }
+        acceso(nuevo("🖼  Galería")) { abrirApp(Intent.CATEGORY_APP_GALLERY) }
+        acceso(nuevo("⚙  Configuración")) { configuracion() }
+        acceso(nuevo("🥊  Boxeo")) { val r = Boxeo.abrir(this); r.despues?.invoke() ?: Toast.makeText(this, r.texto, Toast.LENGTH_LONG).show() }
+        acceso(batBtn) { ahorroBateria() }
+        val lateral = ScrollView(this).apply { background = marco(); setPadding(dp(6), dp(3), dp(6), dp(3)); addView(accesos) }
+        val medio = fila().apply {
+            addView(centro, LinearLayout.LayoutParams(0, -1, 0.82f))
+            addView(lateral, LinearLayout.LayoutParams(0, -1, 0.18f))
+        }
+
+        recursos = rotulo("", 11f, Color.WHITE).apply { setOnClickListener { detalleRecursos() } }
+        val apagar = Button(this).apply { text = "⏻"; setOnClickListener { confirmarApagado() } }
+        Tema.circulo(apagar, ReactorView.AZUL, tam = 32)
+        val abajo = fila().apply {
+            background = marco()
+            addView(recursos, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(apagar, LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(8) })
+        }
+
+        val root = columna().apply {
             background = Tema.fondo()
-            addView(reactor, LinearLayout.LayoutParams(-1, dp(112)))
-            addView(estadoFila)
-            addView(centro, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(fila1, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(10), dp(4), dp(10), 0) })
-            addView(fila2)
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            addView(arriba, LinearLayout.LayoutParams(-1, 0, 0.55f))
+            addView(medio, LinearLayout.LayoutParams(-1, 0, 0.45f))
+            addView(entrada, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(3) })
+            addView(abajo, LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(3) })
         }
         setContentView(root)
         recibirEnlace(intent)
         pintarEstado(Assistant.estadoTexto)
-
-        // Con el teclado abierto no queda lugar para el reactor: se oculta hasta que se cierre
-        root.viewTreeObserver.addOnGlobalLayoutListener {
-            val bajo = root.height < resources.displayMetrics.heightPixels * 0.62
-            reactor.visibility = if (bajo) View.GONE else View.VISIBLE
-        }
 
         sendBtn.setOnClickListener { send() }
         micBtn.setOnClickListener { onMicClick() }
@@ -204,9 +271,86 @@ class MainActivity : Activity(), Assistant.Ui {
             else { HandsFree.vigiaPedida = true; onManosLibres() }
             true
         }
-        batBtn.setOnClickListener { ahorroBateria() }
-        tareasBtn.setOnClickListener { startActivity(Intent(this, TareasActivity::class.java)) }
         input.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_SEND) { send(); true } else false }
+    }
+
+    private fun marco() = MarcoHud(resources.displayMetrics.density)
+    private fun fila() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    private fun columna() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun rotulo(t: String, tam: Float, color: Int) = TextView(this).apply {
+        text = t
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, tam)   // no crece con la letra del sistema
+        setTextColor(color)
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+    }
+
+    private fun refrescarPaneles() {
+        val d = DatosEquipo.leer(this)
+        medidores.datos = d
+        val es = java.util.Locale("es")
+        reloj.text = java.text.SimpleDateFormat("EEE, d MMM  |  HH:mm", es).format(java.util.Date()) + "  |  🔋${d.bateria}%"
+        val estado = when (Termico.nivel(this)) {
+            Termico.NORMAL -> "✅ Temperatura normal"
+            Termico.TIBIO -> "Teléfono tibio"
+            Termico.CALIENTE -> "⚠ Caliente"
+            else -> "⛔ Muy caliente"
+        }
+        recursos.text = "▲ RECURSOS   |   Temp. %.1f°C   |   Batería %d%%   |   Uso %d%% (%.0f GB libres)   |   %s"
+            .format(d.grados, d.bateria, d.disco, d.libreGb, estado)
+        val app = applicationContext
+        if (Clima.ciudad(app).isEmpty()) { clima.text = "CLIMA (opcional)\n\nToca para elegir tu ciudad"; return }
+        Thread {
+            val p = Clima.leer(app)
+            tic.post {
+                clima.text = if (p == null) "CLIMA\n\nSin conexión o ciudad no encontrada"
+                else "CLIMA · ${p.ciudad}\n${p.icono}  ${p.grados}°C  ${p.texto}\n\n" +
+                    p.dias.joinToString("   ") { "${it.nombre} ${it.icono}" } + "\n" +
+                    p.dias.joinToString("   ") { "${it.max}°/${it.min}°" }
+            }
+        }.start()
+    }
+
+    private fun elegirCiudad() {
+        val campo = EditText(this).apply { setText(Clima.ciudad(this@MainActivity).ifEmpty { "Buenos Aires" }) }
+        android.app.AlertDialog.Builder(this).setTitle("Ciudad del clima (usa internet)").setView(campo)
+            .setPositiveButton("Guardar") { _, _ -> Clima.fijarCiudad(this, campo.text.toString()); refrescarPaneles() }
+            .setNegativeButton("Desactivar") { _, _ -> Clima.fijarCiudad(this, ""); refrescarPaneles() }
+            .show()
+    }
+
+    private fun abrirApp(categoria: String) {
+        try {
+            startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, categoria).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            Toast.makeText(this, "No encontré una app para eso.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun configuracion() {
+        android.app.AlertDialog.Builder(this).setTitle("Configuración")
+            .setItems(arrayOf("Ajustes de voz", "Permisos y app (Android)")) { _, i ->
+                if (i == 0) Assistant.enviarTexto("ajustes de voz")
+                else startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+            }.show()
+    }
+
+    private fun detalleRecursos() {
+        val d = DatosEquipo.leer(this)
+        android.app.AlertDialog.Builder(this).setTitle("Recursos del dispositivo")
+            .setMessage("RAM usada: ${d.ram}%\nDisco usado: ${d.disco}%\n" + Termico.descripcion(this))
+            .setPositiveButton("Cerrar", null).show()
+    }
+
+    private fun confirmarApagado() {
+        android.app.AlertDialog.Builder(this).setMessage("¿Apagar Jarvis? Se detiene el motor y el manos libres.")
+            .setPositiveButton("Apagar") { _, _ ->
+                HandsFree.desactivar(null)
+                Assistant.interrupt()
+                EngineManager.apagarYa()
+                JarvisService.detener(this)
+                finishAndRemoveTask()
+            }.setNegativeButton("Cancelar", null).show()
     }
 
     /** Pantalla de bienvenida: saludo y atajos para empezar. */
@@ -217,8 +361,8 @@ class MainActivity : Activity(), Assistant.Ui {
             setPadding(dp(18), dp(10), dp(18), dp(10))
         }
         col.addView(TextView(this).apply {
-            text = "¿En qué te ayudo?"
-            textSize = 22f
+            text = "Estoy preparado. ¿En qué puedo ayudarte?"
+            textSize = 16f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setTextColor(ReactorView.AZUL)
             gravity = Gravity.CENTER
@@ -291,11 +435,7 @@ class MainActivity : Activity(), Assistant.Ui {
     // ---------- Burbujas ----------
 
     /** Con conversación en pantalla el reactor se achica para dar más lugar al chat. */
-    private fun ajustarReactor() {
-        val alto = dp(if (vacio.visibility == View.VISIBLE) 112 else 68)
-        val lp = reactor.layoutParams
-        if (lp != null && lp.height != alto) { lp.height = alto; reactor.layoutParams = lp }
-    }
+    private fun ajustarReactor() {}   // en horizontal el reactor ocupa siempre su panel
 
     private fun cerrarBurbuja() {
         if (burbuja != null && burbujaTipo == SISTEMA && burbuja?.text.isNullOrBlank()) mensajes.removeView(burbujaCont)
@@ -307,48 +447,33 @@ class MainActivity : Activity(), Assistant.Ui {
     private fun nuevaBurbuja(tipo: Int) {
         cerrarBurbuja()
         burbujaTipo = tipo
-        val ancho = resources.displayMetrics.widthPixels
         val tv = TextView(this).apply {
-            textSize = if (tipo == SISTEMA) 11f else 15.5f
-            if (tipo == SISTEMA) typeface = Typeface.MONOSPACE
-            setLineSpacing(dp(2).toFloat(), 1f)
-            setTextColor(if (tipo == SISTEMA) Color.argb(170, 159, 232, 255) else ReactorView.TEXTO)
+            textSize = if (tipo == SISTEMA) 11f else 14f
+            setTextColor(ReactorView.TEXTO)
             setLinkTextColor(ReactorView.AZUL_CLARO)
-            maxWidth = (ancho * (if (tipo == USUARIO) 0.82 else 0.94)).toInt()
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = when (tipo) {
-                USUARIO -> Tema.caja(this@MainActivity, Tema.transparente(ReactorView.ROJO, 38), Tema.transparente(ReactorView.ROJO, 150), 1, 18)
-                JARVIS -> Tema.caja(this@MainActivity, Tema.transparente(ReactorView.AZUL, 26), Tema.transparente(ReactorView.AZUL, 120), 1, 18)
-                else -> null
-            }
             setOnLongClickListener { if (text.isNotBlank()) { copiar(text); true } else false }
         }
-        val cont = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = if (tipo == USUARIO) Gravity.END else Gravity.START
-            if (tipo == JARVIS) addView(TextView(this@MainActivity).apply {
-                text = "J.A.R.V.I.S."
-                textSize = 10f
-                letterSpacing = 0.15f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                setTextColor(ReactorView.AZUL)
-                setPadding(dp(8), 0, 0, dp(2))
-            })
-            addView(tv, LinearLayout.LayoutParams(-2, -2))
-            if (tipo == JARVIS) addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                alpha = 0.8f
-                fun accion(t: String, f: () -> Unit) = addView(TextView(this@MainActivity).apply {
-                    text = t
-                    textSize = 11.5f
-                    setTextColor(ReactorView.AZUL_CLARO)
-                    setPadding(dp(8), dp(6), dp(10), dp(2))
+        val globo = columna().apply {
+            setPadding(dp(12), dp(5), dp(12), dp(6))
+            if (tipo != SISTEMA) {
+                background = Tema.caja(this@MainActivity, Tema.transparente(ReactorView.AZUL, 22), Tema.transparente(ReactorView.AZUL, 130), 1, 12)
+                addView(rotulo(if (tipo == USUARIO) "TÚ" else "JARVIS", 11f, ReactorView.AZUL).apply { gravity = Gravity.START })
+            }
+            addView(tv)
+            if (tipo == JARVIS) addView(fila().apply {
+                fun accion(t: String, f: () -> Unit) = addView(rotulo(t, 11f, ReactorView.AZUL_CLARO).apply {
+                    setPadding(0, dp(4), dp(14), 0)
                     setOnClickListener { f() }
                 })
                 accion("📋 Copiar") { if (tv.text.isNotBlank()) copiar(tv.text) }
                 accion("🔊 Repetir") { Assistant.repetirEnVoz(tv.text.toString()) }
-                accion("⏹ Callar") { Assistant.interrupt() }
             })
+        }
+        val cont = fila().apply {
+            if (tipo != SISTEMA) addView(rotulo(if (tipo == USUARIO) "👤" else "J", 15f, Color.WHITE).apply {
+                background = Tema.caja(this@MainActivity, Tema.transparente(ReactorView.AZUL, 40), ReactorView.AZUL, 2, 18)
+            }, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(8) })
+            addView(globo, LinearLayout.LayoutParams(0, -2, 1f))
             visibility = if (tipo == SISTEMA) View.GONE else View.VISIBLE
         }
         mensajes.addView(cont, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(10), dp(5), dp(10), dp(5)) })
@@ -444,6 +569,7 @@ class MainActivity : Activity(), Assistant.Ui {
         super.onStart()
         Assistant.ui = this
         Assistant.visible = true
+        tic.removeCallbacks(actualizarPaneles); tic.post(actualizarPaneles)
         // Repintar lo ocurrido mientras la pantalla no estaba a la vista
         mensajes.removeAllViews()
         burbuja = null; burbujaCont = null; burbujaTexto.setLength(0); inicioLinea = true
@@ -463,6 +589,7 @@ class MainActivity : Activity(), Assistant.Ui {
 
     override fun onStop() {
         super.onStop()
+        tic.removeCallbacks(actualizarPaneles)
         Assistant.guardarTranscript(true)        // al salir queda guardado lo que se veía (por si Android cierra la app)
         Assistant.visible = false
         Assistant.ui = null
@@ -538,9 +665,35 @@ class MainActivity : Activity(), Assistant.Ui {
         if (abajo) scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 
+    private var borradorVista: TextView? = null
+
+    override fun borrador(t: String) {
+        if (t.isEmpty()) {
+            borradorVista?.let { mensajes.removeView(it) }
+            borradorVista = null
+            return
+        }
+        val abajo = alFinal()
+        val tv = borradorVista ?: TextView(this).apply {
+            textSize = 15.5f
+            setTextColor(ReactorView.TEXTO)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = Tema.caja(this@MainActivity, Tema.transparente(ReactorView.AZUL, 26), Tema.transparente(ReactorView.AZUL, 120), 1, 18)
+            setOnClickListener { Assistant.interrupt() }
+        }.also {
+            mensajes.addView(it, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(10), dp(5), dp(10), dp(5)) })
+            borradorVista = it
+            vacio.visibility = View.GONE
+            ajustarReactor()
+        }
+        tv.text = "$t ▌\n(toca para detener)"
+        if (abajo) scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
     override fun estado(s: String) { pintarEstado(s) }
 
     override fun escuchando(on: Boolean) {
+        onda.activo = on
         micBtn.text = if (on) STOP else MIC
         Tema.circulo(micBtn, if (on) ReactorView.ROJO else ReactorView.AZUL, lleno = on)   // rojo y latiendo mientras escucha
         micBtn.layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(4) }

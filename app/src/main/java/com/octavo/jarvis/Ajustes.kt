@@ -61,6 +61,9 @@ object Ajustes {
      * false (por defecto): Jarvis genera TODA la respuesta, la muestra completa y recién entonces la lee en voz alta.
      * true: el texto aparece y se lee frase por frase mientras se genera (la voz compite por CPU con el modelo).
      */
+    fun textoEnVivo(ctx: Context): Boolean = p(ctx).getBoolean("texto_en_vivo", true)
+    fun fijarTextoEnVivo(ctx: Context, v: Boolean) { p(ctx).edit().putBoolean("texto_en_vivo", v).apply() }
+
     fun vozEnVivo(ctx: Context): Boolean = p(ctx).getBoolean("voz_en_vivo", false)
 
     fun fijarVozEnVivo(ctx: Context, v: Boolean) { p(ctx).edit().putBoolean("voz_en_vivo", v).apply() }

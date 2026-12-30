@@ -194,6 +194,11 @@ object Commands {
         orig = orig.trim()
         f = f.trim()
         if (f.isEmpty()) return null
+        if (f == "activa texto en vivo" || f == "desactiva texto en vivo") {
+            val on = f.startsWith("activa")
+            Ajustes.fijarTextoEnVivo(ctx, on)
+            return Reply(if (on) "Verás la respuesta mientras la escribo." else "Mostraré la respuesta cuando esté completa.")
+        }
         // Durante una prueba larga no se cambia ni se mide nada más
         if ((Autoprueba.activa || Optimizador.activa) && listOf("benchmark", "comparativo", "experimento", "optimizar", "usa ", "pon ",
                 "ajusta ", "hilos de", "modo ", "prioridad", "nucleos").any { f.startsWith(it) })

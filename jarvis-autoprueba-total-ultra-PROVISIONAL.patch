@@ -1,0 +1,541 @@
+diff --git a/app/src/main/java/com/octavo/jarvis/Assistant.kt b/app/src/main/java/com/octavo/jarvis/Assistant.kt
+index feb6825..25270c8 100644
+--- a/app/src/main/java/com/octavo/jarvis/Assistant.kt
++++ b/app/src/main/java/com/octavo/jarvis/Assistant.kt
+@@ -122,6 +122,7 @@ object Assistant {
+         cargarContexto()                       // retoma la conversación reciente si la app se había cerrado
+         Termico.iniciar(app)
+         Nucleo.iniciar(app)                    // núcleo cognitivo: memoria, gobernanza, objetivos (carga en segundo plano)
++        Optimizador.reponer(app)               // si una prueba larga quedó a medias, vuelven los ajustes de antes
+         EngineManager.iniciar(app)
+         JarvisService.crearCanales(app)
+         ultimaActividad = SystemClock.elapsedRealtime()
+@@ -308,7 +309,7 @@ object Assistant {
+ 
+     fun estado(s: String) {
+         val texto = RegistroPrueba.conPrefijo(prueba, s)
+-        if (prueba.isNotEmpty()) Autoprueba.registrar(app, texto)
++        if (prueba.startsWith("Autoprueba")) Autoprueba.registrar(app, texto)
+         main.post {
+             estadoTexto = texto
+             ui?.estado(texto)
+diff --git a/app/src/main/java/com/octavo/jarvis/Autoprueba.kt b/app/src/main/java/com/octavo/jarvis/Autoprueba.kt
+index 24f669c..2d301b5 100644
+--- a/app/src/main/java/com/octavo/jarvis/Autoprueba.kt
++++ b/app/src/main/java/com/octavo/jarvis/Autoprueba.kt
+@@ -1,6 +1,7 @@
+ package com.octavo.jarvis
+ 
+ import android.content.Context
++import android.content.Intent
+ import android.os.PowerManager
+ import android.os.SystemClock
+ import android.util.Log
+@@ -32,66 +33,124 @@ object Autoprueba {
+ 
+     private val PASOS = listOf("normal", "poll 0", "sin repack", "normal")
+ 
++    private const val ENFRIAR_MS = 180_000L
++
++    /** Todas las pruebas, una tras otra, y un solo informe al final. */
+     fun correr(ctx: Context) {
+         if (corriendo) return
+         corriendo = true
+         Thread {
+-            val antes = Experimento.actual(ctx)
+             val informe = StringBuilder()
+             var aprobadas = 0
+             var falladas = 0
+             var cortada = false
++            var numero = 0
+             val inicio = SystemClock.elapsedRealtime()
++            val desdeTodo = System.currentTimeMillis()
+             fun anotar(ok: Boolean, texto: String) {
+                 if (ok) aprobadas++ else falladas++
+                 val linea = (if (ok) "✅ " else "❌ ") + texto
+                 informe.append(linea).append('\n')
+                 registrar(ctx, linea)
+             }
++            fun nota(texto: String) { informe.append(texto).append('\n'); registrar(ctx, texto) }
++            fun etapa(nombre: String) {
++                numero++
++                Assistant.prueba = "Autoprueba etapa $numero/4"
++                Assistant.estado(nombre)
++                nota("\n$numero. $nombre")
++            }
++            val energia = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
++            val despierto = energia.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:autoprueba")
++            despierto.acquire(4 * 60 * 60_000L)
++            val puntoPropio = Optimizador.guardarPunto(ctx)
++            var experimentoFinal = Experimento.actual(ctx)
+             try {
+                 SystemClock.sleep(3000)
+-                val ahorro = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isPowerSaveMode
+-                for ((i, paso) in PASOS.withIndex()) {
++                nota(if (energia.isPowerSaveMode) "Ahorro de batería: activado." else "Ahorro de batería: apagado.")
++
++                etapa("Reinicios y argumentos")
++                for (paso in PASOS) {
+                     check(Termico.nivel(ctx) < Termico.CRITICO) { "el teléfono está demasiado caliente" }
+-                    Assistant.prueba = "Autoprueba ${i + 1}/${PASOS.size + 1}"
+-                    Assistant.estado("reinicio en modo «$paso»")
+-                    val desdePaso = SystemClock.elapsedRealtime()
+                     val viejo = Diagnostico.proceso(Engine.PORT).pid
+                     Experimento.fijar(ctx, paso)
+                     esperarMotor(viejo)
+-                    registrar(ctx, "$paso: motor listo y preparado en ${(SystemClock.elapsedRealtime() - desdePaso) / 1000} s")
+                     val motores = Diagnostico.procesos().filter { it.valor("--port") == Engine.PORT.toString() }
+                     val m = motores.firstOrNull()
+                     anotar(motores.size == 1, "$paso: ${motores.size} proceso, PID ${m?.pid}")
+-                    anotar(m?.valor("-t") == "4" && m.valor("-tb") == "6", "$paso: hilos ${m?.valor("-t")}/${m?.valor("-tb")}")
++                    val (t, tb) = hilosEsperados(ctx)
++                    anotar(m?.valor("-t") == t && m?.valor("-tb") == tb, "$paso: hilos ${m?.valor("-t")}/${m?.valor("-tb")}")
+                     val esperados = Experimento.OPCIONES.getValue(paso).joinToString(" ")
+                     anotar(Engine.experimentoActivo == paso && m != null && m.args.contains(esperados), "$paso: argumentos aplicados")
+                 }
+-                informe.append(if (ahorro) "El ahorro de batería estaba activado.\n"
+-                    else "El ahorro de batería estaba apagado: para probarlo, actívalo y repite «autoprueba».\n")
+-                val desde = System.currentTimeMillis()
+-                val terminado = java.util.concurrent.CountDownLatch(1)
+-                Assistant.prueba = "Autoprueba ${PASOS.size + 1}/${PASOS.size + 1}"
+-                check(Medidor.banco(ctx) { terminado.countDown() }) { "ya hay otro benchmark en marcha" }
+-                check(terminado.await(30, java.util.concurrent.TimeUnit.MINUTES)) { "el benchmark no terminó" }
+-                revisarCsv(ctx, desde, ::anotar)
++                Experimento.fijar(ctx, experimentoFinal)
++
++                etapa("Benchmark antes de optimizar")
++                val antes = medirBanco(ctx, ::anotar)
++                nota(ResumenBanco.linea(antes))
++
++                etapa("Hilos y ajustes del motor")
++                val opt = Optimizador.ejecutar(ctx, true, "Autoprueba 3/4 · ")
++                experimentoFinal = Experimento.actual(ctx)
++                anotar(opt.ok, opt.texto)
++
++                etapa("Benchmark después de optimizar")
++                if (opt.ok) {
++                    val despues = medirBanco(ctx, ::anotar)
++                    nota(ResumenBanco.linea(despues))
++                    nota("\nRESULTADO: " + ResumenBanco.comparar(antes, despues))
++                } else nota("Omitido: no se aplicó ninguna optimización.")
+             } catch (e: Exception) {
+                 cortada = true
+-                anotar(false, "Se cortó: ${e.message}")
++                anotar(false, "Se cortó en la etapa $numero: ${e.message}")
+                 registrar(ctx, Log.getStackTraceString(e))
+             } finally {
+                 Assistant.prueba = ""
+-                Experimento.fijar(ctx, antes)
+-                if (!Assistant.recargarModelo()) registrar(ctx, "no pude reiniciar el motor para reponer «$antes»: estaba ocupado")
++                Experimento.fijar(ctx, experimentoFinal)
++                if (puntoPropio) Optimizador.borrarPunto(ctx)
++                if (!Assistant.recargarModelo()) registrar(ctx, "no pude reiniciar el motor al terminar: estaba ocupado")
++                if (despierto.isHeld) despierto.release()
+                 corriendo = false
+             }
+             val resumen = RegistroPrueba.resumen(cortada, aprobadas, falladas, (SystemClock.elapsedRealtime() - inicio) / 1000)
+             registrar(ctx, resumen)
+-            Assistant.avisar(resumen + "\n" + informe)
+-            Medidor.compartir(ctx)
++            val completo = resumen + "\n" + informe
++            Assistant.avisar(completo)
++            compartir(ctx, completo, desdeTodo)
+         }.start()
+     }
+ 
++    private fun hilosEsperados(ctx: Context): Pair<String, String> {
++        val (g, l) = Ajustes.leerHilos(ctx)
++        val h = Ensayo.hilos(g, l, Termico.nivel(ctx) >= Termico.CRITICO)
++        return h.generar.toString() to h.leer.toString()
++    }
++
++    private fun filasCsv(ctx: Context) = File(ctx.filesDir, "mediciones_v5.csv").readLines()
++
++    /** Enfría, corre el benchmark de siempre, revisa sus filas y devuelve las medias. */
++    private fun medirBanco(ctx: Context, anotar: (Boolean, String) -> Unit): ResumenBanco.Datos {
++        Assistant.estado("enfriando 3 minutos")
++        SystemClock.sleep(ENFRIAR_MS)
++        esperarMotor(Diagnostico.proceso(Engine.PORT).pid)
++        val desde = System.currentTimeMillis()
++        val terminado = java.util.concurrent.CountDownLatch(1)
++        check(Medidor.banco(ctx, avisar = false) { terminado.countDown() }) { "ya hay otro benchmark en marcha" }
++        check(terminado.await(30, java.util.concurrent.TimeUnit.MINUTES)) { "el benchmark no terminó" }
++        revisarCsv(ctx, desde, anotar)
++        return checkNotNull(ResumenBanco.leer(filasCsv(ctx), desde)) { "el benchmark no dejó mediciones" }
++    }
++
++    /** Un solo envío: el informe y debajo las mediciones de esta ejecución. */
++    private fun compartir(ctx: Context, informe: String, desde: Long) {
++        val csv = runCatching {
++            val l = filasCsv(ctx)
++            (listOf(l.first()) + l.drop(1).filter { (it.substringBefore(',').toLongOrNull() ?: 0) >= desde }).joinToString("\n")
++        }.getOrDefault("")
++        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, informe + "\n" + csv.takeLast(60_000))
++        runCatching { ctx.startActivity(Intent.createChooser(i, "Autoprueba").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
++    }
++
+     internal fun esperarMotor(viejo: String) {
+         // Si el motor se está cargando o respondiendo, el reinicio se rechaza: se espera y se vuelve a pedir
+         var limite = SystemClock.elapsedRealtime() + 300_000
+@@ -119,7 +178,8 @@ object Autoprueba {
+         }
+         fun todas(columna: String, valor: String) = filas.isNotEmpty() && filas.all { it[nombres.indexOf(columna)] == valor }
+         anotar(filas.size == 12, "benchmark: ${filas.size} de 12 filas")
+-        anotar(todas("real_t", "4") && todas("real_tb", "6"), "todas las filas con 4/6")
++        val (t, tb) = hilosEsperados(ctx)
++        anotar(todas("real_t", t) && todas("real_tb", tb), "todas las filas con $t/$tb")
+         anotar(todas("completa", "1"), "todas las respuestas completas")
+         anotar(todas("peticiones_a_la_vez", "1"), "una sola petición activa")
+         anotar(filas.map { it[nombres.indexOf("id_peticion")] }.toSet().size == filas.size, "identificadores sin repetir")
+@@ -139,3 +199,39 @@ object RegistroPrueba {
+         "Autoprueba " + (if (cortada) "INTERRUMPIDA" else "TERMINADA") +
+             ": $aprobadas aprobadas, $falladas fallidas, en $segundos s."
+ }
++
++/** Medias del benchmark a partir del CSV. Sin Android, para probarlo en la JVM. */
++object ResumenBanco {
++    class Datos(val primeraMs: Double, val totalMs: Double, val tokS: Double, val ramPicoMb: Long)
++
++    private val COMA = Regex(""",(?=(?:[^"]*"[^"]*")*[^"]*$)""")
++
++    fun leer(lineas: List<String>, desde: Long): Datos? {
++        val nombres = lineas.firstOrNull()?.split(',') ?: return null
++        val filas = lineas.drop(1).map { it.split(COMA) }.filter { f ->
++            f.size == nombres.size && (f[0].toLongOrNull() ?: 0) >= desde && f[nombres.indexOf("origen")].matches(Regex(".+-p[12]"))
++        }
++        if (filas.isEmpty()) return null
++        fun numeros(c: String) = filas.mapNotNull { it[nombres.indexOf(c)].toDoubleOrNull() }
++        return Datos(
++            numeros("ttft_peticion_ms").average(), numeros("total_peticion_ms").average(),
++            numeros("tok_s").average(), numeros("ram_pico_mb").maxOrNull()?.toLong() ?: 0
++        )
++    }
++
++    private fun n(v: Double) = String.format(java.util.Locale.US, "%.1f", v)
++
++    fun linea(d: Datos) = "Primera palabra ${n(d.primeraMs / 1000)} s, respuesta completa ${n(d.totalMs / 1000)} s, " +
++        "${n(d.tokS)} tokens por segundo, RAM máxima ${d.ramPicoMb} MB."
++
++    /** Compara el tiempo medio por respuesta. Menos de un 5 % se considera sin cambio. */
++    fun comparar(antes: Datos, despues: Datos): String {
++        val cambio = (antes.totalMs - despues.totalMs) * 100 / antes.totalMs
++        val texto = when {
++            cambio >= 5 -> "${n(cambio)} % menos de tiempo por respuesta"
++            cambio <= -5 -> "${n(-cambio)} % MÁS de tiempo por respuesta (escribe «experimento normal» y «modo automático»)"
++            else -> "sin cambio claro"
++        }
++        return "$texto (de ${n(antes.totalMs / 1000)} a ${n(despues.totalMs / 1000)} s)."
++    }
++}
+diff --git a/app/src/main/java/com/octavo/jarvis/Commands.kt b/app/src/main/java/com/octavo/jarvis/Commands.kt
+index df2488b..1c5af22 100644
+--- a/app/src/main/java/com/octavo/jarvis/Commands.kt
++++ b/app/src/main/java/com/octavo/jarvis/Commands.kt
+@@ -194,6 +194,11 @@ object Commands {
+         orig = orig.trim()
+         f = f.trim()
+         if (f.isEmpty()) return null
++        // Durante una prueba larga no se cambia ni se mide nada más
++        if ((Autoprueba.activa || Optimizador.activa) && listOf("benchmark", "comparativo", "experimento", "optimizar", "usa ", "pon ",
++                "ajusta ", "hilos de", "modo ", "prioridad", "nucleos").any { f.startsWith(it) })
++            return Reply("Hay una prueba en marcha. Espera a que termine.")
++        if (Optimizador.activa && f == "autoprueba") return Reply("Estoy optimizando la velocidad. Espera a que termine.")
+ 
+         if (f == "benchmark") return Reply("Empiezo la prueba: 6 preguntas, 2 pasadas. Tarda varios minutos; no me escribas hasta que avise.", despues = { Medidor.banco(ctx.applicationContext) })
+         Regex("""^experimento (.+)$""").find(f)?.let { m ->
+@@ -204,11 +209,19 @@ object Commands {
+             return Reply("Experimento «$nombre». Reinicio el motor.", despues = { Assistant.recargarModelo() })
+         }
+         if (f == "comparativo") return Reply("Comparo normal, poll 0 y sin repack. Puede tardar 20 a 60 minutos: deja la pantalla encendida y no me escribas.", despues = { Comparativo.correr(ctx.applicationContext) })
++        if (f == "optimizar velocidad") {
++            if (Optimizador.activa || Autoprueba.activa || Assistant.ocupado || Assistant.calentando) return Reply("Espera a «Jarvis listo» y repítelo.")
++            return Reply("Mido 2, 4 y 6 hilos y dejo el más rápido. Tarda bastante: deja la app abierta, la pantalla encendida y no me escribas.", despues = { Optimizador.correr(ctx.applicationContext) })
++        }
++        if (f == "optimizar todo") {
++            if (Optimizador.activa || Autoprueba.activa || Assistant.ocupado || Assistant.calentando) return Reply("Espera a «Jarvis listo» y repítelo.")
++            return Reply("Pruebo hilos y ajustes del motor, y dejo los más rápidos. Puede pasar de 40 minutos: deja la pantalla encendida y no me escribas.", despues = { Optimizador.correr(ctx.applicationContext, true) })
++        }
+         if (f == "ver autoprueba") return Reply(Autoprueba.verRegistro(ctx))
+         if (f == "autoprueba") {
+             if (Autoprueba.activa) return Reply("La autoprueba ya está en marcha. Escribe «ver autoprueba».")
+             Autoprueba.recibida(ctx.applicationContext)
+-            return Reply("Hago todas las pruebas solo. Tarda varios minutos: deja la app abierta. Para ver el avance, «ver autoprueba».", despues = { Autoprueba.correr(ctx.applicationContext) })
++            return Reply("Hago todas las pruebas y optimizo solo, con un único informe al final. Puede tardar más de una hora: deja la app abierta y no me escribas. Para ver el avance, «ver autoprueba».", despues = { Autoprueba.correr(ctx.applicationContext) })
+         }
+         if (f == "ver motor") return Reply(Diagnostico.motor(Experimento.actual(ctx)))
+         if (f == "benchmark hilos") return Reply("Comparo 4/6 contra 6/6 dos veces cada uno. Tarda unos 15 minutos; deja la app abierta y no me escribas.", despues = { Medidor.bancoHilos(ctx.applicationContext) })
+diff --git a/app/src/main/java/com/octavo/jarvis/Experimento.kt b/app/src/main/java/com/octavo/jarvis/Experimento.kt
+index 207acc1..0d88843 100644
+--- a/app/src/main/java/com/octavo/jarvis/Experimento.kt
++++ b/app/src/main/java/com/octavo/jarvis/Experimento.kt
+@@ -9,7 +9,9 @@ object Experimento {
+         "sin repack" to listOf("--no-repack"),          // pesos directos del archivo: menos RAM propia y otros kernels
+         "poll 0" to listOf("--poll", "0", "--poll-batch", "0"),   // generar y leer: con -tb la lectura no hereda --poll
+         "lote 128" to listOf("-ub", "128"),             // bloques de lectura más chicos
+-        "kv q8" to listOf("-ctk", "q8_0", "-ctv", "q8_0") // caché KV comprimida: revisar también las respuestas
++        "kv q8" to listOf("-ctk", "q8_0", "-ctv", "q8_0"), // caché KV comprimida: revisar también las respuestas
++        "poll 100" to listOf("--poll", "100", "--poll-batch", "1"),   // los hilos esperan activos: más calor
++        "sin flash" to listOf("-fa", "off")             // atención clásica en vez de flash attention
+     )
+     private fun p(ctx: Context) = ctx.getSharedPreferences("experimento", Context.MODE_PRIVATE)
+     fun actual(ctx: Context): String = p(ctx).getString("nombre", "normal").takeIf { it in OPCIONES } ?: "normal"
+diff --git a/app/src/main/java/com/octavo/jarvis/Medidor.kt b/app/src/main/java/com/octavo/jarvis/Medidor.kt
+index aa8d709..0444695 100644
+--- a/app/src/main/java/com/octavo/jarvis/Medidor.kt
++++ b/app/src/main/java/com/octavo/jarvis/Medidor.kt
+@@ -106,7 +106,7 @@ object Medidor {
+     }
+ 
+     /** Mismas preguntas, sin historial ni memoria. Pasada 1: texto nuevo para el motor; pasada 2: repetido (caché). */
+-    fun banco(ctx: Context, despues: () -> Unit = {}): Boolean {
++    fun banco(ctx: Context, avisar: Boolean = true, despues: () -> Unit = {}): Boolean {
+         if (corriendo) return false                  // ya hay otra medición: «despues» no se llamará
+         corriendo = true
+         Thread {
+@@ -130,7 +130,7 @@ object Medidor {
+                 corriendo = false
+             }
+             Assistant.estado("Jarvis listo")
+-            Assistant.avisar(mensaje)
++            if (avisar) Assistant.avisar(mensaje)
+             despues()
+         }.start()
+         return true
+diff --git a/app/src/main/java/com/octavo/jarvis/Optimizador.kt b/app/src/main/java/com/octavo/jarvis/Optimizador.kt
+new file mode 100644
+index 0000000..b712f5f
+--- /dev/null
++++ b/app/src/main/java/com/octavo/jarvis/Optimizador.kt
+@@ -0,0 +1,167 @@
++package com.octavo.jarvis
++
++import android.content.Context
++import android.os.SystemClock
++
++/**
++ * «optimizar velocidad»: mide 2, 4 y 6 hilos en este teléfono y deja puesto el reparto más rápido.
++ * «optimizar todo»: además prueba, de uno en uno, otros ajustes del motor y deja el mejor si gana con claridad.
++ */
++object Optimizador {
++    @Volatile var activa = false
++        private set
++
++    private const val NUCLEOS = "núcleos fijos"
++    private val CANDIDATOS = listOf("normal", "poll 0", "poll 100", "sin repack", "lote 128", "sin flash", NUCLEOS)
++
++    class Resultado(val ok: Boolean, val texto: String)
++
++    fun correr(ctx: Context, todo: Boolean = false) {
++        if (activa) return
++        activa = true
++        Thread {
++            val r = ejecutar(ctx, todo)
++            Assistant.recargarModelo()
++            Assistant.avisar(r.texto)
++        }.start()
++    }
++
++    private fun punto(ctx: Context) = ctx.getSharedPreferences("punto_optimizacion", Context.MODE_PRIVATE)
++
++    /** Anota los ajustes actuales antes de una prueba larga. Devuelve false si ya había un punto anotado. */
++    fun guardarPunto(ctx: Context): Boolean {
++        if (punto(ctx).contains("experimento")) return false
++        val (g, l) = Ajustes.leerHilos(ctx)
++        punto(ctx).edit().putInt("g", g ?: 0).putInt("l", l ?: -1).putString("experimento", Experimento.actual(ctx))
++            .putBoolean("fijos", Ajustes.nucleosFijos(ctx)).commit()
++        return true
++    }
++
++    fun borrarPunto(ctx: Context) { punto(ctx).edit().clear().commit() }
++
++    /** Si Android cerró la app a mitad de una prueba, repone los ajustes que había antes. */
++    fun reponer(ctx: Context) {
++        val p = punto(ctx)
++        val experimento = p.getString("experimento", null) ?: return
++        Ajustes.ponerHilos(ctx, p.getInt("g", 0).takeIf { it > 0 } to p.getInt("l", -1).takeIf { it >= 0 })
++        Experimento.fijar(ctx, experimento)
++        Ajustes.fijarNucleosFijos(ctx, p.getBoolean("fijos", false))
++        borrarPunto(ctx)
++    }
++
++    /** BLOQUEA hasta terminar: llamar desde un hilo. */
++    fun ejecutar(ctx: Context, todo: Boolean, prefijo: String = ""): Resultado {
++        activa = true
++        val puntoPropio = guardarPunto(ctx)
++            val hilosAntes = Ajustes.leerHilos(ctx)
++            val experimentoAntes = Experimento.actual(ctx)
++            val fijosAntes = Ajustes.nucleosFijos(ctx)
++            var aplicado = false
++            var experimentoFinal = experimentoAntes
++            var fijosFinal = fijosAntes
++            val mensaje = try {
++                Experimento.fijar(ctx, "normal")
++                val medidas = mutableListOf<Velocidad.Medida>()
++                val orden = listOf(2, 4, 6, 6, 4, 2)                  // ida y vuelta: compensa el calentamiento
++                for ((i, n) in orden.withIndex()) {
++                    Assistant.prueba = prefijo + "Optimizando ${i + 1}/${orden.size} ($n hilos)"
++                    Assistant.estado("enfriando 45 s")
++                    SystemClock.sleep(45_000)
++                    check(Termico.nivel(ctx) < Termico.CRITICO) { "el teléfono está demasiado caliente" }
++                    Ajustes.ponerHilos(ctx, n to n)
++                    val m = medir(ctx, n)
++                    medidas.add(m)
++                }
++                val r = Velocidad.elegir(medidas)
++                val porDefecto = r.generar == Ensayo.GENERAR && r.leer == Ensayo.LEER
++                Ajustes.ponerHilos(ctx, if (porDefecto) null to null else r.generar to r.leer)
++                var extra = ""
++                if (todo) {
++                    val costes = mutableMapOf<String, MutableList<Double>>()
++                    val rondas = CANDIDATOS + CANDIDATOS.reversed()
++                    for ((i, nombre) in rondas.withIndex()) {
++                        Assistant.prueba = prefijo + "Ajustes ${i + 1}/${rondas.size} ($nombre)"
++                        Assistant.estado("enfriando 45 s")
++                        SystemClock.sleep(45_000)
++                        check(Termico.nivel(ctx) < Termico.CRITICO) { "el teléfono está demasiado caliente" }
++                        val experimento = if (nombre == NUCLEOS) "normal" else nombre
++                        Experimento.fijar(ctx, experimento)
++                        Ajustes.fijarNucleosFijos(ctx, if (nombre == NUCLEOS) true else false)
++                        val m = medir(ctx, r.generar)
++                        check(Engine.experimentoActivo == experimento) { "el motor rechazó «$nombre»" }
++                        costes.getOrPut(nombre) { mutableListOf() }.add(Velocidad.coste(m))
++                    }
++                    val ganador = Velocidad.ganador(costes.mapValues { it.value.average() }, "normal")
++                    experimentoFinal = if (ganador == NUCLEOS) "normal" else ganador
++                    fijosFinal = ganador == NUCLEOS
++                    extra = "\nAjuste elegido: $ganador.\n" + costes.entries.joinToString("\n") { (n, l) ->
++                        "%s: %.0f s por respuesta típica (estimado)".format(n, l.average() / 1000)
++                    }
++                }
++                aplicado = true
++                "Optimización terminada: ${r.generar} hilos para generar y ${r.leer} para leer.\n" + Velocidad.tabla(medidas) + extra
++            } catch (e: Exception) {
++                "La optimización se cortó: ${e.message}. Dejé tus hilos como estaban."
++            } finally {
++                if (!aplicado) Ajustes.ponerHilos(ctx, hilosAntes)
++                Experimento.fijar(ctx, experimentoFinal)
++                Ajustes.fijarNucleosFijos(ctx, fijosFinal)
++                Assistant.prueba = ""
++                if (puntoPropio) borrarPunto(ctx)
++                activa = false
++            }
++        return Resultado(aplicado, mensaje)
++    }
++
++    /** Reinicia el motor con los ajustes actuales y mide una lectura completa y 64 palabras generadas. */
++    private fun medir(ctx: Context, n: Int): Velocidad.Medida {
++        Autoprueba.esperarMotor(Diagnostico.proceso(Engine.PORT).pid)
++        Assistant.estado("midiendo")
++        // La marca va al principio para que nada salga de la caché y se mida la lectura completa
++        Medidor.comoOrigen("optimizar-$n") {
++            Chat.corto(listOf("system" to "[${System.nanoTime()}] $TEXTO", "user" to Medidor.PREGUNTAS.last().second), 64)
++        }
++        check(Chat.ultimoPromptN > 0 && Chat.ultimoPromptMs > 0 && Chat.ultimoGenN > 0 && Chat.ultimoGenMs > 0) {
++            "el motor no devolvió sus tiempos"
++        }
++        return Velocidad.Medida(n, Chat.ultimoPromptMs / Chat.ultimoPromptN, Chat.ultimoGenMs / Chat.ultimoGenN)
++    }
++
++    // Texto fijo y largo para que la velocidad de lectura se mida con suficientes palabras
++    private val TEXTO = "Eres un asistente que responde en español con claridad. " +
++        "Ten presente que el usuario usa un teléfono, escribe con prisa y quiere respuestas útiles y ordenadas. ".repeat(8)
++}
++
++/** La elección, sin Android, para probarla en la JVM. */
++object Velocidad {
++    class Medida(val hilos: Int, val msPorTokenLeido: Double, val msPorTokenGenerado: Double)
++    class Reparto(val generar: Int, val leer: Int)
++
++    private const val MEJORA_MINIMA = 0.95   // solo se cambia 4/6 si otro número es al menos un 5 % más rápido
++
++    private fun mejor(medidas: List<Medida>, base: Int, coste: (Medida) -> Double): Int {
++        val medias = medidas.groupBy { it.hilos }.mapValues { (_, l) -> l.map(coste).average() }
++        val ganador = medias.minByOrNull { it.value } ?: return base
++        val actual = medias[base] ?: return ganador.key
++        return if (ganador.value < actual * MEJORA_MINIMA) ganador.key else base
++    }
++
++    /** Milisegundos estimados de una respuesta típica: 600 tokens leídos y 150 generados. */
++    fun coste(m: Medida) = 600 * m.msPorTokenLeido + 150 * m.msPorTokenGenerado
++
++    fun ganador(costes: Map<String, Double>, base: String): String {
++        val mejor = costes.minByOrNull { it.value } ?: return base
++        val actual = costes[base] ?: return base
++        return if (mejor.value < actual * MEJORA_MINIMA) mejor.key else base
++    }
++
++    fun elegir(medidas: List<Medida>) = Reparto(
++        mejor(medidas, Ensayo.GENERAR) { it.msPorTokenGenerado },
++        mejor(medidas, Ensayo.LEER) { it.msPorTokenLeido }
++    )
++
++    fun tabla(medidas: List<Medida>): String = medidas.groupBy { it.hilos }.toSortedMap().entries.joinToString("\n") { (n, l) ->
++        "%d hilos: lee %.1f y genera %.1f tokens por segundo".format(
++            n, 1000 / l.map { it.msPorTokenLeido }.average(), 1000 / l.map { it.msPorTokenGenerado }.average())
++    }
++}
+diff --git a/app/src/test/java/com/octavo/jarvis/ResumenBancoTest.kt b/app/src/test/java/com/octavo/jarvis/ResumenBancoTest.kt
+new file mode 100644
+index 0000000..cb3e6c4
+--- /dev/null
++++ b/app/src/test/java/com/octavo/jarvis/ResumenBancoTest.kt
+@@ -0,0 +1,28 @@
++package com.octavo.jarvis
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class ResumenBancoTest {
++    private val csv = listOf(
++        "hora_ms,origen,args,ttft_peticion_ms,total_peticion_ms,tok_s,ram_pico_mb",
++        "10,sencilla-p1,\"a,b\",1000,4000,5.0,900",
++        "11,sencilla-p2,\"a,b\",3000,6000,7.0,950",
++        "12,optimizar-4,\"a,b\",9000,9000,1.0,999",
++        "1,larga-p1,\"a,b\",9000,9000,1.0,999"
++    )
++
++    @Test fun promediaSoloElBenchmarkDeEstaEjecucion() {
++        val d = ResumenBanco.leer(csv, 5)!!
++        assertEquals(2000.0, d.primeraMs, 0.01)
++        assertEquals(5000.0, d.totalMs, 0.01)
++        assertEquals(6.0, d.tokS, 0.01)
++        assertEquals(950L, d.ramPicoMb)
++    }
++
++    @Test fun unaDiferenciaPequenaNoSeVendeComoMejora() {
++        val a = ResumenBanco.Datos(0.0, 10000.0, 0.0, 0)
++        val b = ResumenBanco.Datos(0.0, 9800.0, 0.0, 0)
++        assertEquals("sin cambio claro (de 10.0 a 9.8 s).", ResumenBanco.comparar(a, b))
++    }
++}
+diff --git a/app/src/test/java/com/octavo/jarvis/VelocidadTest.kt b/app/src/test/java/com/octavo/jarvis/VelocidadTest.kt
+new file mode 100644
+index 0000000..3a62fce
+--- /dev/null
++++ b/app/src/test/java/com/octavo/jarvis/VelocidadTest.kt
+@@ -0,0 +1,25 @@
++package com.octavo.jarvis
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class VelocidadTest {
++    private fun m(n: Int, leer: Double, generar: Double) = Velocidad.Medida(n, leer, generar)
++
++    @Test fun eligeCadaRepartoPorSeparado() {
++        val r = Velocidad.elegir(listOf(m(2, 60.0, 100.0), m(4, 40.0, 130.0), m(6, 30.0, 180.0)))
++        assertEquals(2, r.generar)
++        assertEquals(6, r.leer)
++    }
++
++    @Test fun soloCambiaDeAjusteSiGanaClaro() {
++        assertEquals("normal", Velocidad.ganador(mapOf("normal" to 100.0, "poll 100" to 97.0), "normal"))
++        assertEquals("poll 100", Velocidad.ganador(mapOf("normal" to 100.0, "poll 100" to 90.0), "normal"))
++    }
++
++    @Test fun unaMejoraPequenaNoCambiaNada() {
++        val r = Velocidad.elegir(listOf(m(2, 60.0, 98.0), m(4, 29.0, 100.0), m(6, 30.0, 180.0)))
++        assertEquals(4, r.generar)
++        assertEquals(6, r.leer)
++    }
++}

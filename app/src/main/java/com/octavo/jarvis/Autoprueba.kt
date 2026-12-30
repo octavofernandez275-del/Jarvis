@@ -71,7 +71,7 @@ object Autoprueba {
 
                 etapa("Reinicios y argumentos")
                 for (paso in PASOS) {
-                    check(Termico.nivel(ctx) < Termico.CRITICO) { "el teléfono está demasiado caliente" }
+                    Optimizador.esperarFrio(ctx)
                     val viejo = Diagnostico.proceso(Engine.PORT).pid
                     Experimento.fijar(ctx, paso)
                     esperarMotor(viejo)
@@ -132,6 +132,7 @@ object Autoprueba {
     private fun medirBanco(ctx: Context, anotar: (Boolean, String) -> Unit): ResumenBanco.Datos {
         Assistant.estado("enfriando 3 minutos")
         SystemClock.sleep(ENFRIAR_MS)
+        Optimizador.esperarFrio(ctx)
         esperarMotor(Diagnostico.proceso(Engine.PORT).pid)
         val desde = System.currentTimeMillis()
         val terminado = java.util.concurrent.CountDownLatch(1)

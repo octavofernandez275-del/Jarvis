@@ -67,9 +67,8 @@ object Optimizador {
                     Assistant.prueba = prefijo + "Optimizando ${i + 1}/${orden.size} ($n hilos)"
                     Assistant.estado("enfriando 45 s")
                     SystemClock.sleep(45_000)
-                    check(Termico.nivel(ctx) < Termico.CRITICO) { "el teléfono está demasiado caliente" }
                     Ajustes.ponerHilos(ctx, n to n)
-                    val m = medir(ctx, n)
+                    val m = medirEnFrio(ctx, n)
                     medidas.add(m)
                 }
                 val r = Velocidad.elegir(medidas)
@@ -83,11 +82,10 @@ object Optimizador {
                         Assistant.prueba = prefijo + "Ajustes ${i + 1}/${rondas.size} ($nombre)"
                         Assistant.estado("enfriando 45 s")
                         SystemClock.sleep(45_000)
-                        check(Termico.nivel(ctx) < Termico.CRITICO) { "el teléfono está demasiado caliente" }
                         val experimento = if (nombre == NUCLEOS) "normal" else nombre
                         Experimento.fijar(ctx, experimento)
                         Ajustes.fijarNucleosFijos(ctx, if (nombre == NUCLEOS) true else false)
-                        val m = medir(ctx, r.generar)
+                        val m = medirEnFrio(ctx, r.generar)
                         check(Engine.experimentoActivo == experimento) { "el motor rechazó «$nombre»" }
                         costes.getOrPut(nombre) { mutableListOf() }.add(Velocidad.coste(m))
                     }
@@ -98,14 +96,39 @@ object Optimizador {
                         "%s: %.0f s por respuesta típica (estimado)".format(n, l.average() / 1000)
                     }
                 }
+                val antes = Config(hilosAntes, experimentoAntes, fijosAntes)
+                val nueva = Config(Ajustes.leerHilos(ctx), experimentoFinal, fijosFinal)
+                if (nueva != antes) {
+                    // Regla: solo se queda si sigue siendo mejor tras varias peticiones seguidas, con el teléfono ya caliente
+                    val costesAntes = mutableListOf<Double>()
+                    val costesNueva = mutableListOf<Double>()
+                    var criticoAntes = false
+                    var criticoNueva = false
+                    for ((i, c) in listOf(antes, nueva, nueva, antes).withIndex()) {
+                        Assistant.prueba = prefijo + "Ajustes sostenidos ${i + 1}/4"
+                        val (coste, critico) = sostenida(ctx, c)
+                        if (c == antes) { costesAntes.add(coste); criticoAntes = criticoAntes || critico }
+                        else { costesNueva.add(coste); criticoNueva = criticoNueva || critico }
+                    }
+                    val a = costesAntes.average()
+                    val b = costesNueva.average()
+                    val acepta = Velocidad.confirmaSostenido(a, b, criticoAntes, criticoNueva)
+                    extra += "\nPrueba sostenida: antes %.1f s, nuevo %.1f s. ".format(a / 1000, b / 1000) +
+                        if (acepta) "Se queda el ajuste nuevo." else "NO se sostiene: vuelven tus ajustes de antes."
+                    if (!acepta) {
+                        Ajustes.ponerHilos(ctx, hilosAntes)
+                        experimentoFinal = experimentoAntes
+                        fijosFinal = fijosAntes
+                    }
+                }
                 aplicado = true
                 "Optimización terminada: ${r.generar} hilos para generar y ${r.leer} para leer.\n" + Velocidad.tabla(medidas) + extra
             } catch (e: Exception) {
                 "La optimización se cortó: ${e.message}. Dejé tus hilos como estaban."
             } finally {
                 if (!aplicado) Ajustes.ponerHilos(ctx, hilosAntes)
-                Experimento.fijar(ctx, experimentoFinal)
-                Ajustes.fijarNucleosFijos(ctx, fijosFinal)
+                Experimento.fijar(ctx, if (aplicado) experimentoFinal else experimentoAntes)
+                Ajustes.fijarNucleosFijos(ctx, if (aplicado) fijosFinal else fijosAntes)
                 Assistant.prueba = ""
                 if (puntoPropio) borrarPunto(ctx)
                 activa = false
@@ -113,10 +136,58 @@ object Optimizador {
         return Resultado(aplicado, mensaje)
     }
 
+    private const val ESPERA_MAXIMA_MS = 30 * 60_000L
+
+    /** Pausa hasta que el teléfono se enfríe. Solo corta si tras 30 minutos sigue en estado crítico. */
+    fun esperarFrio(ctx: Context) {
+        val limite = SystemClock.elapsedRealtime() + ESPERA_MAXIMA_MS
+        while (Termico.nivel(ctx) >= Termico.CALIENTE && SystemClock.elapsedRealtime() < limite) {
+            Assistant.estado("en pausa para enfriar: ${Termico.descripcion(ctx)}")
+            SystemClock.sleep(30_000)
+        }
+        check(Termico.nivel(ctx) < Termico.CRITICO) { "el teléfono siguió demasiado caliente tras 30 minutos" }
+    }
+
+    /** Una medida tomada con los hilos reducidos por calor no sirve: se enfría y se repite (hasta 3 veces). */
+    private fun medirEnFrio(ctx: Context, n: Int): Velocidad.Medida {
+        repeat(3) {
+            esperarFrio(ctx)
+            val m = medir(ctx, n)
+            if (!Engine.arranque.critico) return m
+        }
+        error("el teléfono se calienta demasiado en cada medida")
+    }
+
+    private data class Config(val hilos: Pair<Int?, Int?>, val experimento: String, val fijos: Boolean)
+
+    /** Seis peticiones seguidas sin descanso; cuentan las tres últimas. Devuelve su coste y si llegó a estado crítico. */
+    private fun sostenida(ctx: Context, c: Config): Pair<Double, Boolean> {
+        Ajustes.ponerHilos(ctx, c.hilos)
+        Experimento.fijar(ctx, c.experimento)
+        Ajustes.fijarNucleosFijos(ctx, c.fijos)
+        Assistant.estado("enfriando 2 minutos")
+        SystemClock.sleep(120_000)
+        esperarFrio(ctx)
+        Autoprueba.esperarMotor(Diagnostico.proceso(Engine.PORT).pid)
+        check(Engine.experimentoActivo == c.experimento) { "el motor rechazó «${c.experimento}»" }
+        var critico = false
+        val costes = (1..6).map { i ->
+            Assistant.estado("petición seguida $i de 6")
+            val m = pedir(0)
+            if (Termico.nivel(ctx) >= Termico.CRITICO) critico = true
+            Velocidad.coste(m)
+        }
+        return costes.takeLast(3).average() to critico
+    }
+
     /** Reinicia el motor con los ajustes actuales y mide una lectura completa y 64 palabras generadas. */
     private fun medir(ctx: Context, n: Int): Velocidad.Medida {
         Autoprueba.esperarMotor(Diagnostico.proceso(Engine.PORT).pid)
         Assistant.estado("midiendo")
+        return pedir(n)
+    }
+
+    private fun pedir(n: Int): Velocidad.Medida {
         // La marca va al principio para que nada salga de la caché y se mida la lectura completa
         Medidor.comoOrigen("optimizar-$n") {
             Chat.corto(listOf("system" to "[${System.nanoTime()}] $TEXTO", "user" to Medidor.PREGUNTAS.last().second), 64)
@@ -154,6 +225,10 @@ object Velocidad {
         val actual = costes[base] ?: return base
         return if (mejor.value < actual * MEJORA_MINIMA) mejor.key else base
     }
+
+    /** Sostenido: al menos un 5 % más rápido y sin llegar a crítico donde el ajuste anterior no llegaba. */
+    fun confirmaSostenido(antes: Double, nuevo: Double, criticoAntes: Boolean, criticoNuevo: Boolean) =
+        nuevo < antes * MEJORA_MINIMA && !(criticoNuevo && !criticoAntes)
 
     fun elegir(medidas: List<Medida>) = Reparto(
         mejor(medidas, Ensayo.GENERAR) { it.msPorTokenGenerado },

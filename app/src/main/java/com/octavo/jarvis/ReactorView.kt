@@ -76,6 +76,9 @@ class ReactorView(context: Context) : View(context) {
             }
         }
         if (!animOn) return 500L
+        // Mientras el modelo calcula o se mide, el dibujo le quita CPU y suma calor
+        if (Autoprueba.activa || Optimizador.activa) return 500L
+        if (Assistant.ocupado) return 125L
         return when {
             termico >= Termico.CALIENTE -> if (activoAhora) 66L else 133L
             termico >= Termico.TIBIO -> if (activoAhora) 50L else 100L
@@ -115,7 +118,7 @@ class ReactorView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         cx = w / 2f
         cy = h / 2f
-        r = minOf(w, h) / 2f * 0.92f
+        r = minOf(w / 1.6f, h.toFloat()) / 2f * 0.9f
         calcularMarcas()
         brillo.shader = RadialGradient(
             cx, cy, r * 0.62f,
@@ -229,28 +232,36 @@ class ReactorView(context: Context) : View(context) {
         c.drawLines(segmentos, trazo)
         c.restore()
 
-        // Triángulo central
-        tri.reset()
-        val rt = r * 0.24f
-        for (i in 0 until 3) {
-            val a = (-90.0 + i * 120.0) * PI / 180.0
-            val x = cx + rt * cos(a).toFloat()
-            val y = cy + rt * sin(a).toFloat()
-            if (i == 0) tri.moveTo(x, y) else tri.lineTo(x, y)
-        }
-        tri.close()
-        relleno.color = AZUL_CLARO
-        relleno.alpha = 90
-        c.drawPath(tri, relleno)
-        trazo.color = Color.WHITE
-        trazo.alpha = 235
-        trazo.strokeWidth = r * 0.02f
-        trazo.strokeJoin = Paint.Join.ROUND
-        c.drawPath(tri, trazo)
-        relleno.color = Color.WHITE
-        relleno.alpha = 255
-        c.drawCircle(cx, cy, r * 0.05f, relleno)
-
         c.restore()
+
+        // Alas laterales: bloques azules y rojos a los lados del anillo
+        relleno.alpha = 255
+        for (lado in intArrayOf(-1, 1)) {
+            trazo.color = AZUL; trazo.alpha = 120; trazo.strokeWidth = 2f
+            for (k in -2..2) c.drawLine(cx + lado * r * 1.08f, cy + k * r * 0.16f, cx + lado * r * (1.55f - 0.1f * kotlin.math.abs(k)), cy + k * r * 0.16f, trazo)
+            trazo.color = ROJO; trazo.alpha = 230; trazo.strokeWidth = r * 0.06f
+            rect.set(cx - r * 1.02f, cy - r * 1.02f, cx + r * 1.02f, cy + r * 1.02f)
+            val base = if (lado > 0) 0f else 180f
+            c.drawArc(rect, base - 38f, 22f, false, trazo)
+            c.drawArc(rect, base + 16f, 22f, false, trazo)
+        }
+
+        relleno.color = Color.WHITE
+        relleno.textAlign = Paint.Align.CENTER
+        relleno.isFakeBoldText = true
+        relleno.textSize = r * 0.19f
+        c.drawText("JARVIS", cx, cy + r * 0.02f, relleno)
+        relleno.color = AZUL
+        relleno.textSize = r * 0.09f
+        c.drawText(estadoCentral(), cx, cy + r * 0.2f, relleno)
     }
+
+    private fun estadoCentral(): String = try { when {
+        Assistant.voiceIn.isListening -> "ESCUCHANDO"
+        Assistant.voiceOut.isSpeaking -> "HABLANDO"
+        Assistant.ocupado -> "PENSANDO"
+        Assistant.calentando -> "PREPARANDO"
+        !Assistant.listo -> "CARGANDO"
+        else -> "EN ESPERA"
+    } } catch (e: Exception) { "CARGANDO" }
 }

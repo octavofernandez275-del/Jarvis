@@ -119,6 +119,18 @@ object Chat {
     @Volatile var ultimoGenN = 0
     @Volatile var ultimoGenMs = 0.0
 
+    private val enCurso = java.util.concurrent.ConcurrentHashMap<Thread, HttpURLConnection>()
+    private val cortados = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Thread, Boolean>())
+
+    /** Corta la petición que espera ese hilo, aunque el motor todavía esté leyendo el prompt. */
+    fun cortar(hilo: Thread) {
+        cortados.add(hilo)
+        val c = enCurso[hilo] ?: return
+        Thread { runCatching { c.disconnect() } }.start()      // cerrar la conexión no va en el hilo de la pantalla
+    }
+
+    fun reanudar(hilo: Thread) { cortados.remove(hilo) }
+
     private fun ejecutar(
         messages: List<Pair<String, String>>, maxTokens: Int, temperatura: Double,
         esquema: JSONObject?, pensar: Boolean, perfil: Perfil, onPensando: () -> Unit, onToken: (String) -> Unit
@@ -149,7 +161,10 @@ object Chat {
 
         val medida = Medidor.empezar(perfil.puerto, turno)   // datos propios de esta petición
         val c = URL("http://127.0.0.1:${perfil.puerto}/v1/chat/completions").openConnection() as HttpURLConnection
+        val hilo = Thread.currentThread()
+        enCurso[hilo] = c
         try {
+            if (hilo in cortados) throw java.io.InterruptedIOException("cancelada")
             c.requestMethod = "POST"
             c.doOutput = true
             c.connectTimeout = 10_000
@@ -210,6 +225,7 @@ object Chat {
                     }
                 }
             }
+            if (hilo in cortados) throw java.io.InterruptedIOException("cancelada")
             if (filtro != null) {
                 val resto = filtro.fin()
                 if (resto.isNotEmpty()) { total += resto.length; medida.primero(); onToken(resto) }
@@ -219,6 +235,7 @@ object Chat {
             }
             medida.completa = true
         } finally {
+            enCurso.remove(hilo)
             medida.terminar()
             c.disconnect()
         }
