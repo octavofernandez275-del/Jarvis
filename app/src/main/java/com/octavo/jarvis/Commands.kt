@@ -194,6 +194,11 @@ object Commands {
         orig = orig.trim()
         f = f.trim()
         if (f.isEmpty()) return null
+        // Durante una prueba larga no se cambia ni se mide nada más
+        if ((Autoprueba.activa || Optimizador.activa) && listOf("benchmark", "comparativo", "experimento", "optimizar", "usa ", "pon ",
+                "ajusta ", "hilos de", "modo ", "prioridad", "nucleos").any { f.startsWith(it) })
+            return Reply("Hay una prueba en marcha. Espera a que termine.")
+        if (Optimizador.activa && f == "autoprueba") return Reply("Estoy optimizando la velocidad. Espera a que termine.")
 
         if (f == "benchmark") return Reply("Empiezo la prueba: 6 preguntas, 2 pasadas. Tarda varios minutos; no me escribas hasta que avise.", despues = { Medidor.banco(ctx.applicationContext) })
         Regex("""^experimento (.+)$""").find(f)?.let { m ->
@@ -204,11 +209,19 @@ object Commands {
             return Reply("Experimento «$nombre». Reinicio el motor.", despues = { Assistant.recargarModelo() })
         }
         if (f == "comparativo") return Reply("Comparo normal, poll 0 y sin repack. Puede tardar 20 a 60 minutos: deja la pantalla encendida y no me escribas.", despues = { Comparativo.correr(ctx.applicationContext) })
+        if (f == "optimizar velocidad") {
+            if (Optimizador.activa || Autoprueba.activa || Assistant.ocupado || Assistant.calentando) return Reply("Espera a «Jarvis listo» y repítelo.")
+            return Reply("Mido 2, 4 y 6 hilos y dejo el más rápido. Tarda bastante: deja la app abierta, la pantalla encendida y no me escribas.", despues = { Optimizador.correr(ctx.applicationContext) })
+        }
+        if (f == "optimizar todo") {
+            if (Optimizador.activa || Autoprueba.activa || Assistant.ocupado || Assistant.calentando) return Reply("Espera a «Jarvis listo» y repítelo.")
+            return Reply("Pruebo hilos y ajustes del motor, y dejo los más rápidos. Puede pasar de 40 minutos: deja la pantalla encendida y no me escribas.", despues = { Optimizador.correr(ctx.applicationContext, true) })
+        }
         if (f == "ver autoprueba") return Reply(Autoprueba.verRegistro(ctx))
         if (f == "autoprueba") {
             if (Autoprueba.activa) return Reply("La autoprueba ya está en marcha. Escribe «ver autoprueba».")
             Autoprueba.recibida(ctx.applicationContext)
-            return Reply("Hago todas las pruebas solo. Tarda varios minutos: deja la app abierta. Para ver el avance, «ver autoprueba».", despues = { Autoprueba.correr(ctx.applicationContext) })
+            return Reply("Hago todas las pruebas y optimizo solo, con un único informe al final. Puede tardar más de una hora: deja la app abierta y no me escribas. Para ver el avance, «ver autoprueba».", despues = { Autoprueba.correr(ctx.applicationContext) })
         }
         if (f == "ver motor") return Reply(Diagnostico.motor(Experimento.actual(ctx)))
         if (f == "benchmark hilos") return Reply("Comparo 4/6 contra 6/6 dos veces cada uno. Tarda unos 15 minutos; deja la app abierta y no me escribas.", despues = { Medidor.bancoHilos(ctx.applicationContext) })

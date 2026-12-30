@@ -122,6 +122,7 @@ object Assistant {
         cargarContexto()                       // retoma la conversación reciente si la app se había cerrado
         Termico.iniciar(app)
         Nucleo.iniciar(app)                    // núcleo cognitivo: memoria, gobernanza, objetivos (carga en segundo plano)
+        Optimizador.reponer(app)               // si una prueba larga quedó a medias, vuelven los ajustes de antes
         EngineManager.iniciar(app)
         JarvisService.crearCanales(app)
         ultimaActividad = SystemClock.elapsedRealtime()
@@ -308,7 +309,7 @@ object Assistant {
 
     fun estado(s: String) {
         val texto = RegistroPrueba.conPrefijo(prueba, s)
-        if (prueba.isNotEmpty()) Autoprueba.registrar(app, texto)
+        if (prueba.startsWith("Autoprueba")) Autoprueba.registrar(app, texto)
         main.post {
             estadoTexto = texto
             ui?.estado(texto)

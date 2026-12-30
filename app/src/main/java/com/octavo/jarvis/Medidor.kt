@@ -106,7 +106,7 @@ object Medidor {
     }
 
     /** Mismas preguntas, sin historial ni memoria. Pasada 1: texto nuevo para el motor; pasada 2: repetido (caché). */
-    fun banco(ctx: Context, despues: () -> Unit = {}): Boolean {
+    fun banco(ctx: Context, avisar: Boolean = true, despues: () -> Unit = {}): Boolean {
         if (corriendo) return false                  // ya hay otra medición: «despues» no se llamará
         corriendo = true
         Thread {
@@ -130,7 +130,7 @@ object Medidor {
                 corriendo = false
             }
             Assistant.estado("Jarvis listo")
-            Assistant.avisar(mensaje)
+            if (avisar) Assistant.avisar(mensaje)
             despues()
         }.start()
         return true
