@@ -37,6 +37,9 @@ object Ajustes {
     fun fijarLote(ctx: Context, n: Int) { p(ctx).edit().putInt("lote", n).apply() }
 
     /** Flash attention: "auto" (el servidor decide), "on" u "off". */
+    fun cacheDisco(ctx: Context): Boolean = p(ctx).getBoolean("cache_disco", true)
+    fun fijarCacheDisco(ctx: Context, v: Boolean) { p(ctx).edit().putBoolean("cache_disco", v).apply() }
+
     fun flash(ctx: Context): String = p(ctx).getString("flash", "auto") ?: "auto"
     fun fijarFlash(ctx: Context, v: String) { p(ctx).edit().putString("flash", v).apply() }
 

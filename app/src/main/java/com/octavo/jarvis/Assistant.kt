@@ -180,6 +180,7 @@ object Assistant {
     fun arrancar() {
         if (listo || arrancando) return
         arrancando = true
+        renovarSueno()
         Thread {
             EngineManager.retener()   // que no se apague mientras carga
             try {
@@ -213,6 +214,7 @@ object Assistant {
                 estado("Error: ${e.message}\n" + Engine.lastLog())
             } finally {
                 arrancando = false
+                renovarSueno()
                 EngineManager.soltar()
             }
         }.start()
@@ -237,21 +239,28 @@ object Assistant {
         calentando = true
         Thread {
             try {
+                renovarSueno()
                 if (ocupado) return@Thread
                 estado("Preparando el modelo…")
                 val inicio = SystemClock.elapsedRealtime()
                 // con un mensaje de usuario: hay plantillas (Qwen) que rechazan una conversación que solo trae el sistema
-                // Se adelanta también el historial guardado (mismo recorte que una pregunta real), salvo con calor o ahorro
-                val previo = runCatching { history.toList() }.getOrDefault(emptyList())
-                    .takeIf { it.lastOrNull()?.first == "assistant" && Termico.permiteFondo(app) }.orEmpty()
-                val msgs = listOf("system" to systemPrompt()) + Compresor.historia(previo + ("user" to "hola"))
-                Medidor.comoOrigen("calentamiento") { Chat.corto(msgs, 1) }
+                val sistema = "system" to systemPrompt()
+                val disco = if (Ajustes.cacheDisco(app)) CacheDisco.preparar(app, sistema.second) else null
+                Medidor.comoOrigen("calentamiento") { Chat.corto(listOf(sistema, "user" to "hola"), 1) }
                 if (!ocupado) estado("Jarvis listo · motor %.1f s · preparación %.1f s".format(
-                    Engine.ultimaCargaMs / 1000f, (SystemClock.elapsedRealtime() - inicio) / 1000f))          // no tapar el estado de una respuesta que ya empezó
+                    Engine.ultimaCargaMs / 1000f, (SystemClock.elapsedRealtime() - inicio) / 1000f) +
+                    (if (Ajustes.cacheDisco(app)) " · caché de disco " + (disco ?: "no disponible") else ""))          // no tapar el estado de una respuesta que ya empezó
+                // Ya listo: se adelanta el historial guardado (la instrucción base sale de la caché), salvo con calor o ahorro
+                val previo = runCatching { history.toList() }.getOrDefault(emptyList())
+                if (!ocupado && previo.lastOrNull()?.first == "assistant" && Termico.permiteFondo(app)) runCatching {
+                    val msgs = listOf(sistema) + Compresor.historia(previo + ("user" to "hola"))
+                    Medidor.comoOrigen("calentamiento-historial") { Chat.corto(msgs, 1) }
+                }
             } catch (e: Exception) {
                 if (!ocupado) estado("Jarvis listo (sin preparar: ${e.message})")
             } finally {
                 calentando = false
+                renovarSueno()
             }
         }.start()
     }
@@ -959,7 +968,7 @@ object Assistant {
 
     /** Mantiene la CPU despierta mientras haya manos libres o una respuesta en curso; si no, la suelta. */
     @Synchronized fun renovarSueno() {
-        val necesita = HandsFree.activo || generando
+        val necesita = HandsFree.activo || generando || arrancando || calentando
         val w = wl ?: (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:activo")
             .also { it.setReferenceCounted(false); wl = it }

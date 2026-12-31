@@ -201,7 +201,7 @@ object Commands {
         }
         // Durante una prueba larga no se cambia ni se mide nada más
         if ((Autoprueba.activa || Optimizador.activa) && listOf("benchmark", "comparativo", "experimento", "optimizar", "usa ", "pon ",
-                "ajusta ", "hilos de", "modo ", "prioridad", "nucleos").any { f.startsWith(it) })
+                "ajusta ", "hilos de", "modo ", "prioridad", "nucleos", "activa la cache", "desactiva la cache").any { f.startsWith(it) })
             return Reply("Hay una prueba en marcha. Espera a que termine.")
         if (Optimizador.activa && f == "autoprueba") return Reply("Estoy optimizando la velocidad. Espera a que termine.")
 
@@ -322,6 +322,13 @@ object Commands {
             Ajustes.fijarLote(ctx, n)
             EngineManager.reiniciarYa(ctx)
             return Reply((if (n == 0) "Listo: lote automático." else "Listo: lote de lectura $n.") + " $AVISO_REINICIO")
+        }
+        if (f == "activa la cache en disco" || f == "desactiva la cache en disco") {
+            val on = f.startsWith("activa")
+            Ajustes.fijarCacheDisco(ctx, on)
+            if (on) CacheDisco.reintentar(ctx) else CacheDisco.borrar(ctx)
+            EngineManager.reiniciarYa(ctx)
+            return Reply("Listo: caché en disco ${if (on) "activada" else "desactivada y borrada"}. $AVISO_REINICIO")
         }
         rxFlash.find(f)?.let { m ->
             val v = when (m.groupValues[1]) { "on", "si", "activado" -> "on"; "off", "no", "desactivado" -> "off"; else -> "auto" }

@@ -172,8 +172,9 @@ object Engine {
             args.add("--poll"); args.add("50")
             // Sin la página web integrada del servidor: menos memoria y nada expuesto (solo usamos la API)
             args.add("--no-webui")
-            // Sin la pasada en vacío al cargar: la primera petición real (calentamiento) ya recorre el modelo
-            args.add("--no-warmup")
+            if (Ajustes.cacheDisco(ctx)) {
+                args.add("--slot-save-path"); args.add(CacheDisco.carpeta(ctx).apply { mkdirs() }.absolutePath + "/")
+            }
             // Si la conversación llena el contexto, descarta lo más viejo y sigue escribiendo (respuestas sin límite)
             args.add("--context-shift")
             // Reutiliza trozos de caché aunque el prefijo cambie un poco (menos relectura del prompt)
