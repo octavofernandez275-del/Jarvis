@@ -258,12 +258,7 @@ class MainActivity : Activity(), Assistant.Ui {
         }
 
         recursos = rotulo("", 11f, Color.WHITE).apply { setOnClickListener { detalleRecursos() } }
-<<<<<<< ours
-        val apagar = Button(this).apply { text = "✕"; setOnClickListener { confirmarApagado() } }
-        Tema.circulo(apagar, ReactorView.AZUL, tam = 32)
-=======
         val apagar = GlifoHud(this, false, true).apply { contentDescription = "Apagar Jarvis"; setOnClickListener { confirmarApagado() } }
->>>>>>> theirs
         val abajo = fila().apply {
             background = marco()
             addView(recursos, LinearLayout.LayoutParams(0, -2, 1f))

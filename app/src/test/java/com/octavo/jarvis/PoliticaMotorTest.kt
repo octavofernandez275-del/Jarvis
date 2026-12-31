@@ -4,8 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PoliticaMotorTest {
-<<<<<<< ours
-=======
     @Test fun conPocaRamNoSeCargaEnSegundoPlano() {
         assertEquals(false, PoliticaFondo.puedeCargar(3700, false, false, false))
         assertEquals(true, PoliticaFondo.puedeCargar(3700, false, true, false))
@@ -21,7 +19,6 @@ class PoliticaMotorTest {
         assertEquals(true, PoliticaFondo.liberar(3700, 500, true, 0, true))
     }
 
->>>>>>> theirs
     @Test fun elModeloNormalUsaElContextoBase() = assertEquals(4096, PoliticaContextoMotor.elegir(4096, 900, 1.3))
     @Test fun losModelosGrandesTienenTope() {
         assertEquals(16384, PoliticaContextoMotor.elegir(32768, 9000, 2.5))

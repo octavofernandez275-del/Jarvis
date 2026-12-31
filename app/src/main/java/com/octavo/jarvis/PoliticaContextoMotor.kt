@@ -16,8 +16,6 @@ object MemoriaMotor {
     fun argumentos(ramTotalMb: Long): List<String> =
         if (ramTotalMb in 1L until 4_608L) listOf("--cache-ram", "256", "--ctx-checkpoints", "8") else emptyList()
 }
-<<<<<<< ours
-=======
 
 /** Qué hacer con el modelo cuando Jarvis no está a la vista en un teléfono de poca RAM. */
 object PoliticaFondo {
@@ -31,4 +29,3 @@ object PoliticaFondo {
     fun liberar(ramTotalMb: Long, ramLibreMb: Long, bajaMemoria: Boolean, ocultoMs: Long, siempreListo: Boolean) =
         bajaMemoria || (!siempreListo && ramTotalMb in 1L until POCA_RAM_MB && ocultoMs >= GRACIA_MS && ramLibreMb < ramTotalMb / 5)
 }
->>>>>>> theirs
