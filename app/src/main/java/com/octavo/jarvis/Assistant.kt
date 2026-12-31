@@ -246,10 +246,11 @@ object Assistant {
                 // con un mensaje de usuario: hay plantillas (Qwen) que rechazan una conversación que solo trae el sistema
                 val sistema = "system" to systemPrompt()
                 val disco = if (Ajustes.cacheDisco(app)) CacheDisco.preparar(app, sistema.second) else null
+                val msDisco = SystemClock.elapsedRealtime() - inicio
                 Medidor.comoOrigen("calentamiento") { Chat.corto(listOf(sistema, "user" to "hola"), 1) }
                 if (!ocupado) estado("Jarvis listo · motor %.1f s · preparación %.1f s".format(
                     Engine.ultimaCargaMs / 1000f, (SystemClock.elapsedRealtime() - inicio) / 1000f) +
-                    (if (Ajustes.cacheDisco(app)) " · caché de disco " + (disco ?: "no disponible") else ""))          // no tapar el estado de una respuesta que ya empezó
+                    (if (Ajustes.cacheDisco(app)) " · caché de disco " + (disco?.let { "$it en %.1f s".format(msDisco / 1000f) } ?: "no disponible") else ""))          // no tapar el estado de una respuesta que ya empezó
                 // Ya listo: se adelanta el historial guardado (la instrucción base sale de la caché), salvo con calor o ahorro
                 val previo = runCatching { history.toList() }.getOrDefault(emptyList())
                 if (!ocupado && previo.lastOrNull()?.first == "assistant" && Termico.permiteFondo(app)) runCatching {

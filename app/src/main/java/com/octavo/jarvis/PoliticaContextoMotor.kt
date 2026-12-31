@@ -13,8 +13,11 @@ object PoliticaContextoMotor {
 
 /** llama-server trae hasta 8192 MiB de caché de prompts y 32 puntos de control: demasiado para 4 GB. */
 object MemoriaMotor {
-    fun argumentos(ramTotalMb: Long): List<String> =
-        if (ramTotalMb in 1L until 4_608L) listOf("--cache-ram", "256", "--ctx-checkpoints", "8") else emptyList()
+    /** [ramLibreMb] al arrancar (0 = sin dato): con poca libre, el tope de la caché de prompts en RAM baja a 64 MB. */
+    fun argumentos(ramTotalMb: Long, ramLibreMb: Long = 0): List<String> =
+        if (ramTotalMb in 1L until 4_608L)
+            listOf("--cache-ram", if (ramLibreMb in 1L until 1_500L) "64" else "256", "--ctx-checkpoints", "8")
+        else emptyList()
 }
 
 /** Qué hacer con el modelo cuando Jarvis no está a la vista en un teléfono de poca RAM. */

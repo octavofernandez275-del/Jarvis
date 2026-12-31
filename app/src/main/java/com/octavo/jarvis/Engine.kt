@@ -182,7 +182,8 @@ object Engine {
             // RAM libre de sobra: fija el modelo en memoria para que Android no lo expulse (primer token sin esperas)
             // «--mlock» ya no existe en llama.cpp b13119 (tumbaba el arranque): ahora es «--load-mode»
             if (ramHolgada(ctx)) { args.add("--load-mode"); args.add("mmap+mlock") }
-            args.addAll(MemoriaMotor.argumentos(Recursos.muestrear(ctx).ramTotalMb))
+            val ram = Recursos.muestrear(ctx)
+            args.addAll(MemoriaMotor.argumentos(ram.ramTotalMb, ram.ramLibreMb))
             // Opciones que se prueban con comandos ("lote 1024", "flash on"); por defecto no se tocan
             val lote = Ajustes.lote(ctx)
             if (lote > 0) { args.add("-ub"); args.add(lote.toString()); if (lote > 2048) { args.add("-b"); args.add(lote.toString()) } }

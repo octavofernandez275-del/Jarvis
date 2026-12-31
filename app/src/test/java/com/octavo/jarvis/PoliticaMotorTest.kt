@@ -30,3 +30,12 @@ class PoliticaMotorTest {
         assertEquals(emptyList<String>(), MemoriaMotor.argumentos(0))
     }
 }
+
+class MemoriaJustaTest {
+    @org.junit.Test fun conPocaRamLibreBajaElTope() {
+        org.junit.Assert.assertEquals("64", MemoriaMotor.argumentos(3700, 960)[1])
+        org.junit.Assert.assertEquals("256", MemoriaMotor.argumentos(3700, 1800)[1])
+        org.junit.Assert.assertEquals("256", MemoriaMotor.argumentos(3700, 0)[1])   // sin dato: como antes
+        org.junit.Assert.assertEquals(emptyList<String>(), MemoriaMotor.argumentos(7600, 960))
+    }
+}

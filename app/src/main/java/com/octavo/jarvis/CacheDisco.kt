@@ -27,10 +27,9 @@ object CacheDisco {
     /** Devuelve qué pasó («recuperada» o «guardada»), o null si no se pudo usar. */
     fun preparar(ctx: Context, sistema: String): String? = runCatching {
         val instalada = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime   // otro llama.cpp = otro formato
-        val previos = runCatching { fallos(ctx).readText().split(" ") }.getOrNull()
-            ?.takeIf { it[0] == instalada.toString() }?.get(1)?.toInt() ?: 0
-        if (previos >= 2) return@runCatching null
-        fallos(ctx).writeText("$instalada ${previos + 1}")   // se anota antes: un cierre a mitad también cuenta
+        if (Engine.experimentoActivo == "basico") return@runCatching null   // sin opciones opcionales no hay dónde guardar: no es un fallo
+        val guardia = GuardiaFallos(fallos(ctx), instalada)
+        if (!guardia.empezar()) return@runCatching null
         val resultado = Turno.reservar(Engine.PORT) {       // que no se cuele una conversación antes de guardar
             val base = sistema.substringBefore("Hoy es ")
             val plantilla = pedir("/apply-template", JSONObject().put("messages", JSONArray()
@@ -56,7 +55,7 @@ object CacheDisco {
             check(pedir("/slots/0?action=save", nombre).getInt("n_saved") > 0)
             "guardada"
         }
-        reintentar(ctx)
+        guardia.exito()
         resultado
     }.getOrNull()
 
