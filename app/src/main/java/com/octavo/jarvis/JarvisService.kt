@@ -53,7 +53,12 @@ class JarvisService : Service() {
             ACCION_INTERRUMPIR -> Assistant.interrupt()
         }
         // Reinicio automático por el sistema (intent nulo) o arranque del teléfono: carga el motor en segundo plano
-        if (intent == null || intent.getBooleanExtra(EXTRA_ARRANCAR, false)) Assistant.arrancarSiHayModelo()
+        // Con poca RAM, recargar el modelo justo después de un cierre por memoria provocaba el siguiente cierre
+        if (intent == null || intent.getBooleanExtra(EXTRA_ARRANCAR, false)) {
+            val ram = Recursos.muestrear(this)
+            if (PoliticaFondo.puedeCargar(ram.ramTotalMb, ram.bajaMemoria, Assistant.visible, HandsFree.activo))
+                Assistant.arrancarSiHayModelo()
+        }
         // START_STICKY: si Android cierra el servicio por falta de memoria, lo vuelve a levantar solo
         return START_STICKY
     }

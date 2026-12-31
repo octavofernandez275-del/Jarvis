@@ -169,7 +169,7 @@ object Chat {
             c.doOutput = true
             c.connectTimeout = 10_000
             c.useCaches = false
-            c.readTimeout = 0   // sin tiempo límite: la respuesta puede ser tan larga como haga falta
+            c.readTimeout = 600_000   // no limita el largo de la respuesta: solo corta si el motor calla 10 minutos seguidos
             c.setRequestProperty("Content-Type", "application/json")
             c.setRequestProperty("Accept", "text/event-stream")
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }

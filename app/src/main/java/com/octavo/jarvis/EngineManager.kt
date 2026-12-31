@@ -77,13 +77,31 @@ object EngineManager {
      * Lo llama el servicio cada minuto: si el motor murió (por ejemplo, Android lo cerró) y debe estar siempre listo,
      * lo levanta en segundo plano para que la próxima pregunta no espere.
      */
+    private var ocultoDesde = 0L              // solo lo toca el vigilante (hilo principal)
+
     fun vigilar(ctx: Context) {
+<<<<<<< ours
         // Desde Android 14 onTrimMemory ya no avisa en los niveles críticos: se pregunta aquí, cada minuto
         if (Recursos.muestrear(ctx).bajaMemoria) {
             if (!Assistant.visible && !HandsFree.activo && !Assistant.ocupado && !Autoprueba.activa && !Optimizador.activa &&
                 android.os.SystemClock.elapsedRealtime() >= pausaVigilanteHasta) liberarPorMemoria()
             return                                      // sin memoria nunca se carga el modelo en segundo plano
         }
+=======
+        // Android 14+ ya no avisa en los niveles críticos de onTrimMemory: se mide aquí, cada minuto
+        val ram = Recursos.muestrear(ctx)
+        val aLaVista = Assistant.visible
+        val ahora = android.os.SystemClock.elapsedRealtime()
+        if (aLaVista || HandsFree.activo) ocultoDesde = 0L else if (ocultoDesde == 0L) ocultoDesde = ahora
+        if (ocultoDesde != 0L && !Assistant.ocupado && !Autoprueba.activa && !Optimizador.activa && ahora >= pausaVigilanteHasta) {
+            val siempreListo = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE).contains("idle_min") && Ajustes.minutosInactivo(ctx) == 0
+            if (PoliticaFondo.liberar(ram.ramTotalMb, ram.ramLibreMb, ram.bajaMemoria, ahora - ocultoDesde, siempreListo)) {
+                liberarPorMemoria()
+                return
+            }
+        }
+        if (!PoliticaFondo.puedeCargar(ram.ramTotalMb, ram.bajaMemoria, aLaVista, HandsFree.activo)) return
+>>>>>>> theirs
         if (Ajustes.minutosInactivo(ctx) != 0) return   // el usuario eligió apagarlo por inactividad
         if (!Assistant.listo || Assistant.ocupado || vigilando) return
         if (android.os.SystemClock.elapsedRealtime() < pausaVigilanteHasta) return

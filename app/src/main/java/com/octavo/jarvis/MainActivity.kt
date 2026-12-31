@@ -76,6 +76,13 @@ class MainActivity : Activity(), Assistant.Ui {
         i.data = null
     }
 
+    @Suppress("DEPRECATION")
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -195,9 +202,9 @@ class MainActivity : Activity(), Assistant.Ui {
         val centroArriba = columna().apply {
             addView(rotulo("\\\\  ASISTENTE PERSONAL AVANZADO  //", 10.5f, ReactorView.AZUL))
             addView(reactor, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(estadoFila, LinearLayout.LayoutParams(-1, -2))
         }
         estadoFila.setPadding(dp(4), 0, dp(4), 0)
+        status.setPadding(dp(10), dp(1), dp(10), dp(1))
         reloj = rotulo("", 13f, Color.WHITE).apply { background = marco() }
         clima = rotulo("", 12f, Color.WHITE).apply { background = marco(); setOnClickListener { elegirCiudad() } }
         val derecha = columna().apply {
@@ -220,12 +227,18 @@ class MainActivity : Activity(), Assistant.Ui {
         }
         val accesos = columna().apply { addView(rotulo("ACCESOS RÁPIDOS »", 10f, ReactorView.AZUL)) }
         fun acceso(b: Button, accion: () -> Unit) {
-            Tema.boton(b, ReactorView.AZUL, 20)
-            b.textSize = 11.5f
+            b.isAllCaps = false
+            b.setTextColor(Color.WHITE)
+            b.background = android.graphics.drawable.LayerDrawable(arrayOf(android.graphics.drawable.ColorDrawable(0x5518B6FF))).apply {
+                setLayerGravity(0, Gravity.BOTTOM); setLayerHeight(0, dp(1))      // solo una línea separadora
+            }
+            b.stateListAnimator = null
+            b.setPadding(dp(4), 0, 0, 0)
+            b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 11f)
             b.gravity = Gravity.CENTER_VERTICAL
             b.minHeight = 0; b.minimumHeight = 0
             b.setOnClickListener { accion() }
-            accesos.addView(b, LinearLayout.LayoutParams(-1, dp(30)).apply { topMargin = dp(2) })
+            accesos.addView(b, LinearLayout.LayoutParams(-1, dp(22)))
         }
         fun nuevo(t: String) = Button(this).apply { text = t }
         acceso(nuevo("🧠  Modelos")) { startActivity(Intent(this, ModelosActivity::class.java)) }
@@ -237,13 +250,20 @@ class MainActivity : Activity(), Assistant.Ui {
         acceso(batBtn) { ahorroBateria() }
         val lateral = ScrollView(this).apply { background = marco(); setPadding(dp(6), dp(3), dp(6), dp(3)); addView(accesos) }
         val medio = fila().apply {
-            addView(centro, LinearLayout.LayoutParams(0, -1, 0.82f))
-            addView(lateral, LinearLayout.LayoutParams(0, -1, 0.18f))
+            addView(columna().apply {
+                addView(estadoFila, LinearLayout.LayoutParams(-1, -2))
+                addView(centro, LinearLayout.LayoutParams(-1, 0, 1f))
+            }, LinearLayout.LayoutParams(0, -1, 0.80f))
+            addView(lateral, LinearLayout.LayoutParams(0, -1, 0.20f))
         }
 
         recursos = rotulo("", 11f, Color.WHITE).apply { setOnClickListener { detalleRecursos() } }
+<<<<<<< ours
         val apagar = Button(this).apply { text = "✕"; setOnClickListener { confirmarApagado() } }
         Tema.circulo(apagar, ReactorView.AZUL, tam = 32)
+=======
+        val apagar = GlifoHud(this, false, true).apply { contentDescription = "Apagar Jarvis"; setOnClickListener { confirmarApagado() } }
+>>>>>>> theirs
         val abajo = fila().apply {
             background = marco()
             addView(recursos, LinearLayout.LayoutParams(0, -2, 1f))

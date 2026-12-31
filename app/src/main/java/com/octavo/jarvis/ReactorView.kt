@@ -118,7 +118,7 @@ class ReactorView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         cx = w / 2f
         cy = h / 2f
-        r = minOf(w / 1.6f, h.toFloat()) / 2f * 0.9f
+        r = minOf(w / 1.6f, h.toFloat()) / 2f * 0.97f
         calcularMarcas()
         brillo.shader = RadialGradient(
             cx, cy, r * 0.62f,
@@ -191,7 +191,7 @@ class ReactorView(context: Context) : View(context) {
         c.scale(esc, esc, cx, cy)
 
         // Brillo central que respira
-        brillo.alpha = (190 + 60 * pulso).toInt().coerceIn(0, 255)
+        brillo.alpha = (90 + 30 * pulso).toInt().coerceIn(0, 255)   // tenue para que se lea el nombre
         c.drawCircle(cx, cy, r * 0.62f, brillo)
 
         // Anillo exterior con marcas
@@ -225,13 +225,6 @@ class ReactorView(context: Context) : View(context) {
         trazo.alpha = 255
         trazo.strokeWidth = r * 0.03f
         c.drawCircle(cx, cy, r * 0.46f, trazo)
-        trazo.color = AZUL
-        trazo.strokeWidth = r * 0.05f
-        c.save()
-        c.rotate(ang1 * 0.15f, cx, cy)
-        c.drawLines(segmentos, trazo)
-        c.restore()
-
         c.restore()
 
         // Alas laterales: bloques azules y rojos a los lados del anillo
@@ -249,11 +242,11 @@ class ReactorView(context: Context) : View(context) {
         relleno.color = Color.WHITE
         relleno.textAlign = Paint.Align.CENTER
         relleno.isFakeBoldText = true
-        relleno.textSize = r * 0.19f
+        relleno.textSize = r * 0.23f
         c.drawText("JARVIS", cx, cy + r * 0.02f, relleno)
         relleno.color = AZUL
-        relleno.textSize = r * 0.09f
-        c.drawText(estadoCentral(), cx, cy + r * 0.2f, relleno)
+        relleno.textSize = r * 0.115f
+        c.drawText(estadoCentral(), cx, cy + r * 0.22f, relleno)
     }
 
     private fun estadoCentral(): String = try { when {

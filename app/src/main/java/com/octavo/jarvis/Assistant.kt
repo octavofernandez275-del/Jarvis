@@ -692,7 +692,7 @@ object Assistant {
                 // Una respuesta sin sentido NO se guarda: los modelos chicos repiten lo que ven en su propio historial
                 if (history.isNotEmpty() && history.last().first == "user") history.removeAt(history.lastIndex)
                 guardarContexto()
-            } else if (reply.isNotEmpty()) {
+            } else if (reply.isNotEmpty() && history.lastOrNull()?.first == "user") {   // «nueva conversación» a media respuesta: no dejar una suelta
                 history.add("assistant" to textoFinal)
                 ultimoCentral = !porCharla
                 ultimoCentralHasta = SystemClock.elapsedRealtime() + 180_000

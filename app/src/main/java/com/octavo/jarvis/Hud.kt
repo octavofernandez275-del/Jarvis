@@ -57,6 +57,34 @@ class MedidoresView(context: Context) : View(context) {
         set(v) { field = v; invalidate() }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    /** Chip (RAM), disco, batería y termómetro. */
+    private fun icono(c: Canvas, cual: Int, x: Float, y: Float, l: Float) {
+        when (cual) {
+            0 -> {
+                c.drawRect(x + l * .2f, y + l * .2f, x + l * .8f, y + l * .8f, p)
+                for (k in 0..2) {
+                    val q = l * (.32f + .18f * k)
+                    c.drawLine(x + q, y, x + q, y + l * .2f, p); c.drawLine(x + q, y + l * .8f, x + q, y + l, p)
+                    c.drawLine(x, y + q, x + l * .2f, y + q, p); c.drawLine(x + l * .8f, y + q, x + l, y + q, p)
+                }
+            }
+            1 -> {
+                for (k in 0..2) c.drawOval(x + l * .1f, y + l * .28f * k, x + l * .9f, y + l * (.28f * k + .3f), p)
+                c.drawLine(x + l * .1f, y + l * .15f, x + l * .1f, y + l * .71f, p)
+                c.drawLine(x + l * .9f, y + l * .15f, x + l * .9f, y + l * .71f, p)
+            }
+            2 -> {
+                c.drawRect(x + l * .25f, y + l * .15f, x + l * .75f, y + l, p)
+                c.drawLine(x + l * .4f, y + l * .04f, x + l * .6f, y + l * .04f, p)
+                c.drawLine(x + l * .35f, y + l * .65f, x + l * .65f, y + l * .65f, p)
+            }
+            else -> {
+                c.drawRoundRect(x + l * .38f, y, x + l * .62f, y + l * .7f, l * .12f, l * .12f, p)
+                c.drawCircle(x + l * .5f, y + l * .78f, l * .22f, p)
+            }
+        }
+    }
+
     override fun onDraw(c: Canvas) {
         val d = datos ?: return
         val w = width.toFloat()
@@ -71,8 +99,7 @@ class MedidoresView(context: Context) : View(context) {
         filas.forEachIndexed { i, (nombre, valor, pct) ->
             val y = fila * (i + 1.45f)
             p.style = Paint.Style.STROKE; p.strokeWidth = fila * 0.07f; p.color = ReactorView.AZUL
-            c.drawRect(w * 0.06f, y - fila * 0.45f, w * 0.06f + fila * 0.55f, y + fila * 0.1f, p)
-            for (k in 1..i) c.drawLine(w * 0.06f, y - fila * 0.45f + k * fila * 0.13f, w * 0.06f + fila * 0.55f, y - fila * 0.45f + k * fila * 0.13f, p)
+            icono(c, i, w * 0.06f, y - fila * 0.5f, fila * 0.66f)
             p.style = Paint.Style.FILL; p.color = Color.WHITE; p.textSize = fila * 0.46f
             c.drawText(nombre, w * 0.20f, y - fila * 0.1f, p)
             p.textAlign = Paint.Align.RIGHT; c.drawText(valor, w * 0.94f, y - fila * 0.1f, p); p.textAlign = Paint.Align.LEFT
@@ -83,7 +110,7 @@ class MedidoresView(context: Context) : View(context) {
 }
 
 /** Emblema propio (una J dentro de un hexágono) y la onda del micrófono. */
-class GlifoHud(context: Context, private val onda: Boolean) : View(context) {
+class GlifoHud(context: Context, private val onda: Boolean, private val encendido: Boolean = false) : View(context) {
     var activo = false
         set(v) { field = v; invalidate() }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -92,6 +119,14 @@ class GlifoHud(context: Context, private val onda: Boolean) : View(context) {
         val w = width.toFloat(); val h = height.toFloat()
         p.color = if (activo) ReactorView.ROJO else ReactorView.AZUL
         p.style = Paint.Style.STROKE; p.strokeWidth = h * 0.05f
+        if (encendido) {       // el símbolo ⏻ no existe en la fuente del teléfono: se dibuja
+            val rr = minOf(w, h) * 0.26f
+            p.strokeWidth = h * 0.08f
+            c.drawCircle(w / 2, h / 2, minOf(w, h) * 0.46f, p)
+            c.drawArc(w / 2 - rr, h / 2 - rr, w / 2 + rr, h / 2 + rr, -55f, 290f, false, p)
+            c.drawLine(w / 2, h / 2 - rr * 1.25f, w / 2, h / 2 - rr * 0.2f, p)
+            return
+        }
         if (onda) {
             val altos = floatArrayOf(.1f, .2f, .45f, .3f, .7f, .45f, .25f, .55f, .3f, .15f)
             altos.forEachIndexed { i, a ->
