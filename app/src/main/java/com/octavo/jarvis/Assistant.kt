@@ -275,6 +275,7 @@ object Assistant {
                 // Con la conversación ya recuperada, un "hola" tras la instrucción base la pisaría
                 if (disco?.startsWith("recuperada con") == true) Engine.arranqueUsado = Engine.arranques
                 else Medidor.comoOrigen("calentamiento") { Chat.corto(listOf(sistema, "user" to "hola"), 1) }
+                RegistroArranques.anotar(app, Engine.ultimaCargaMs, SystemClock.elapsedRealtime() - inicio, disco)
                 if (!ocupado) estado("Jarvis listo · motor %.1f s · preparación %.1f s".format(
                     Engine.ultimaCargaMs / 1000f, (SystemClock.elapsedRealtime() - inicio) / 1000f) +
                     (if (Ajustes.cacheDisco(app)) " · caché de disco " + (disco?.let { "$it en %.1f s".format(msDisco / 1000f) } ?: "no disponible") else ""))          // no tapar el estado de una respuesta que ya empezó

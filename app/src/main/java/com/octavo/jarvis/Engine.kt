@@ -208,6 +208,7 @@ object Engine {
         pb.redirectErrorStream(true)
         val p = pb.start()
         proc = p
+        Enfriamiento.iniciar(ctx)
         cargado = false
         vigiarProceso(p, { synchronized(this) { proc === p && cargado } }) { alMorir?.invoke() }
         arranques++
@@ -225,6 +226,7 @@ object Engine {
                     val t0 = System.currentTimeMillis()
                     while (p.isAlive) {
                         priorizar(p, nice)
+                        pidDe(p)?.let { Enfriamiento.revisar(it) }
                         Thread.sleep(if (System.currentTimeMillis() - t0 < 60_000L) 500L else 15_000L)
                     }
                 } catch (_: Exception) {
@@ -305,6 +307,7 @@ object Engine {
     /** Reaplica la prioridad al motor ya en marcha (la llama cada respuesta antes de empezar; no hace nada si no hay motor). */
     fun reforzarPrioridad() {
         val p = proc ?: return
+        if (p.isAlive) pidDe(p)?.let { Enfriamiento.revisar(it) }
         val n = niceActual ?: return
         if (p.isAlive) priorizar(p, n)
     }

@@ -323,6 +323,20 @@ object Commands {
             EngineManager.reiniciarYa(ctx)
             return Reply((if (n == 0) "Listo: lote automático." else "Listo: lote de lectura $n.") + " $AVISO_REINICIO")
         }
+        if (f == "activa el enfriamiento" || f == "desactiva el enfriamiento") {
+            val on = f.startsWith("activa")
+            Ajustes.fijarEnfriamiento(ctx, on)
+            Engine.reforzarPrioridad()
+            return Reply("Listo: enfriamiento ${if (on) "activado" else "desactivado"}.")
+        }
+        if (f == "estado del enfriamiento") return Reply("Enfriamiento ${when {
+            !Ajustes.enfriamiento(ctx) -> "desactivado"
+            Ajustes.nucleosFijos(ctx) -> "en pausa: tienes núcleos fijos activados"
+            !Enfriamiento.disponible -> "no disponible: Android no dejó mover el motor"
+            Enfriamiento.activo -> "actuando: motor en los núcleos eficientes"
+            else -> "en espera"
+        }}. ${Termico.descripcion(ctx)}.")
+        if (f == "informe de arranques") return Reply(RegistroArranques.informe(ctx))
         if (f == "estado del motor") return Reply("Motor: ${EngineManager.estadoMotor().texto}.")
         if (f == "activa la cache en disco" || f == "desactiva la cache en disco") {
             val on = f.startsWith("activa")
