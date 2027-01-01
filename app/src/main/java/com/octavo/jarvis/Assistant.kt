@@ -234,6 +234,27 @@ object Assistant {
         if (!ocupado && Engine.arranques != Engine.arranqueUsado) calentarMotor()
     }
 
+    /** Al salir de la app, si el teléfono está en condiciones, guarda en disco la conversación reciente. */
+    @Synchronized
+    fun guardarConversacionEnDisco() {
+        if (!listo || ocupado || calentando || !Ajustes.cacheDisco(app) || !Engine.cargado) return
+        if (history.lastOrNull()?.first != "assistant" || !Termico.permiteFondo(app)) return
+        if (Recursos.muestrear(app).bajaMemoria) return
+        val copia = history.toList()
+        calentando = true
+        Thread {
+            try {
+                renovarSueno()
+                val mensajes = listOf("system" to systemPrompt()) +
+                    Compresor.historia(copia + ("user" to "hola")).dropLast(1)
+                CacheDisco.guardarConversacion(app, mensajes)
+            } finally {
+                calentando = false
+                renovarSueno()
+            }
+        }.start()
+    }
+
     @Synchronized
     private fun calentarMotor() {
         if (calentando) return
@@ -246,9 +267,14 @@ object Assistant {
                 val inicio = SystemClock.elapsedRealtime()
                 // con un mensaje de usuario: hay plantillas (Qwen) que rechazan una conversación que solo trae el sistema
                 val sistema = "system" to systemPrompt()
-                val disco = if (Ajustes.cacheDisco(app)) CacheDisco.preparar(app, sistema.second) else null
+                val disco = if (Ajustes.cacheDisco(app)) CacheDisco.preparar(app, sistema.second,
+                    if (history.lastOrNull()?.first == "assistant")
+                        listOf(sistema) + Compresor.historia(history.toList() + ("user" to "hola")).dropLast(1)
+                    else emptyList()) else null
                 val msDisco = SystemClock.elapsedRealtime() - inicio
-                Medidor.comoOrigen("calentamiento") { Chat.corto(listOf(sistema, "user" to "hola"), 1) }
+                // Con la conversación ya recuperada, un "hola" tras la instrucción base la pisaría
+                if (disco?.startsWith("recuperada con") == true) Engine.arranqueUsado = Engine.arranques
+                else Medidor.comoOrigen("calentamiento") { Chat.corto(listOf(sistema, "user" to "hola"), 1) }
                 if (!ocupado) estado("Jarvis listo · motor %.1f s · preparación %.1f s".format(
                     Engine.ultimaCargaMs / 1000f, (SystemClock.elapsedRealtime() - inicio) / 1000f) +
                     (if (Ajustes.cacheDisco(app)) " · caché de disco " + (disco?.let { "$it en %.1f s".format(msDisco / 1000f) } ?: "no disponible") else ""))          // no tapar el estado de una respuesta que ya empezó
@@ -493,6 +519,7 @@ object Assistant {
         if (history.size >= 2 && Nucleo.cambioDeTema(text, previoUsuario)) {
             Proceso.paso("Contexto: tema nuevo sin relación con el anterior; descarté el historial para no mezclarlos")
             history.clear()
+            CacheDisco.olvidarConversacion(app)
         }
         history.add("user" to text)
         // Memoria: anota solo lo que el usuario cuenta de sí mismo (nombre, dónde vive, gustos…) y se lo avisa
@@ -527,6 +554,7 @@ object Assistant {
             } catch (_: Exception) { falloWeb[0] = true }
         }.also { it.isDaemon = true; it.start() } else null
         generando = true
+        CacheDisco.cancelar()
         Agente.ceder()                              // si una tarea está usando el motor, lo suelta para atenderte
         renovarSueno()                              // CPU despierta mientras piensa
         EngineManager.retener()
@@ -806,6 +834,7 @@ object Assistant {
             if (Charla.depurar(history)) guardarContexto()     // quita respuestas sin sentido guardadas por versiones anteriores
         } catch (e: Exception) {
             history.clear()
+            CacheDisco.olvidarConversacion(app)
         }
         // La memoria también pudo contaminarse con frases repetidas: se borran esas líneas
         try {
@@ -816,6 +845,7 @@ object Assistant {
     /** "Nueva conversación": olvida el contexto reciente (no toca lo que pediste recordar). */
     fun nuevaConversacion() {
         history.clear()
+        CacheDisco.olvidarConversacion(app)
         archivoContexto().delete()
     }
 

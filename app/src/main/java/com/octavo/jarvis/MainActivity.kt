@@ -610,6 +610,7 @@ class MainActivity : Activity(), Assistant.Ui {
         pulsoManos?.pause()
         Assistant.guardarTranscript(true)        // al salir queda guardado lo que se veía (por si Android cierra la app)
         Assistant.visible = false
+        if (!isChangingConfigurations) Assistant.guardarConversacionEnDisco()
         Assistant.ui = null
         EngineManager.soltar()
         // Sin manos libres no hay micrófono en segundo plano; la respuesta y la voz sí pueden seguir
