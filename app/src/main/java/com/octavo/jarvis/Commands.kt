@@ -323,6 +323,7 @@ object Commands {
             EngineManager.reiniciarYa(ctx)
             return Reply((if (n == 0) "Listo: lote automático." else "Listo: lote de lectura $n.") + " $AVISO_REINICIO")
         }
+        if (f == "estado del motor") return Reply("Motor: ${EngineManager.estadoMotor().texto}.")
         if (f == "activa la cache en disco" || f == "desactiva la cache en disco") {
             val on = f.startsWith("activa")
             Ajustes.fijarCacheDisco(ctx, on)

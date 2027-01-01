@@ -177,6 +177,7 @@ object Assistant {
     // ---------- Arranque del motor ----------
 
     /** Descarga el modelo (solo la primera vez) y arranca el motor. Se puede llamar varias veces. */
+    @Synchronized
     fun arrancar() {
         if (listo || arrancando) return
         arrancando = true

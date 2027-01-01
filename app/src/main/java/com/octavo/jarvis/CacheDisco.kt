@@ -30,7 +30,8 @@ object CacheDisco {
         if (Engine.experimentoActivo == "basico") return@runCatching null   // sin opciones opcionales no hay dónde guardar: no es un fallo
         val guardia = GuardiaFallos(fallos(ctx), instalada)
         if (!guardia.empezar()) return@runCatching null
-        val resultado = Turno.reservar(Engine.PORT) {       // que no se cuele una conversación antes de guardar
+        val paradas = Engine.paradas
+        val resultado = runCatching { Turno.reservar(Engine.PORT) {       // que no se cuele una conversación antes de guardar
             val base = sistema.substringBefore("Hoy es ")
             val plantilla = pedir("/apply-template", JSONObject().put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", base + MARCA))
@@ -55,6 +56,7 @@ object CacheDisco {
             check(pedir("/slots/0?action=save", nombre).getInt("n_saved") > 0)
             "guardada"
         }
+        }.onFailure { if (Engine.paradas != paradas) guardia.anular() }.getOrThrow()
         guardia.exito()
         resultado
     }.getOrNull()

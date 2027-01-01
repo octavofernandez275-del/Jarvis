@@ -21,5 +21,11 @@ class GuardiaFallos(private val archivo: File, private val version: Long) {
         return true
     }
 
+    /** El intento se cortó porque nosotros paramos el motor: se descuenta, sin borrar fallos anteriores. */
+    fun anular() {
+        val n = previos()
+        if (n <= 1) archivo.delete() else archivo.writeText("$version ${n - 1}")
+    }
+
     fun exito() { archivo.delete() }
 }

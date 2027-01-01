@@ -135,6 +135,17 @@ object Engine {
     /** Arranque cuya caché ya se usó (conversación o calentamiento). */
     @Volatile var arranqueUsado = -1
 
+    /** Paradas pedidas por la app, para distinguirlas de una caída. */
+    @Volatile var paradas = 0
+        private set
+    /** El servidor actual llegó a responder. */
+    @Volatile var cargado = false
+        private set
+    /** Lo pone EngineManager: el motor murió sin que lo paráramos. */
+    @Volatile var alMorir: (() -> Unit)? = null
+
+    fun vivo() = proc?.isAlive == true
+
     @Synchronized
     fun start(ctx: Context) {
         if (proc?.isAlive == true) return
@@ -197,6 +208,8 @@ object Engine {
         pb.redirectErrorStream(true)
         val p = pb.start()
         proc = p
+        cargado = false
+        vigiarProceso(p, { synchronized(this) { proc === p && cargado } }) { alMorir?.invoke() }
         arranques++
         // Prioridad MÁXIMA permanente (nice -8) para todos los hilos del servidor, o la de antes si se pidió ("prioridad baja").
         // El servidor crea hilos al cargar el modelo y otra vez al generar: se reaplica cada 0,5 s durante el primer minuto
@@ -259,6 +272,7 @@ object Engine {
             }
             if (listo) {
                 ultimaCargaMs = android.os.SystemClock.elapsedRealtime() - desde
+                cargado = true
                 return true
             }
             // Sondeo rápido al principio; luego espaciarlo para no competir con la carga del GGUF.
@@ -297,6 +311,8 @@ object Engine {
 
     @Synchronized
     fun stop() {
+        paradas++
+        cargado = false
         // se espera a que muera: si no, el arranque siguiente podría encontrar todavía vivo al motor con las opciones viejas
         proc?.let { it.destroyForcibly(); runCatching { it.waitFor(3, java.util.concurrent.TimeUnit.SECONDS) } }
         proc = null

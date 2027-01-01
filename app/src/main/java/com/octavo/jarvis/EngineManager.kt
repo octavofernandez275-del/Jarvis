@@ -47,8 +47,26 @@ object EngineManager {
 
     fun iniciar(ctx: Context) {
         appCtx = ctx.applicationContext
+        Engine.alMorir = { recuperar() }
         Thread { limpiarUnaVez() }.start()   // restos de una ejecución anterior (RAM y puerto ocupados)
     }
+
+    private val limite = LimiteRecuperacion()
+    @Volatile private var liberado = false
+
+    /** El motor se cayó: se levanta ya si estás usando Jarvis y el teléfono puede; si no, lo hará tu próxima pregunta. */
+    private fun recuperar() {
+        val c = appCtx ?: return
+        Thread.sleep(2_000)                 // deja que Android termine de devolver la memoria
+        val ram = Recursos.muestrear(c)
+        if (!Assistant.listo || !(Assistant.visible || HandsFree.activo)) return
+        if (ram.bajaMemoria || Termico.nivel(c) >= Termico.CRITICO) return
+        if (!limite.permitir(android.os.SystemClock.elapsedRealtime())) return
+        if (asegurar(c)) Assistant.prepararCache()
+    }
+
+    fun estadoMotor() = EstadoMotor.de(Engine.vivo(), Engine.cargado, Engine.arranqueUsado == Engine.arranques,
+        Assistant.ocupado, liberado)
 
     /** Alguien necesita el motor: cancela el apagado programado. */
     fun retener() {
@@ -126,6 +144,7 @@ object EngineManager {
                 pausaVigilanteHasta = android.os.SystemClock.elapsedRealtime() + PAUSA_MEMORIA_MS
                 Motores.detenerTodos()
                 Engine.stop()
+                liberado = true
                 // OJO: NO se detiene el servicio. Sin servicio en primer plano el proceso pierde su prioridad y Android lo cierra
                 // entero (conversación incluida). El motor se vuelve a levantar solo en la siguiente pregunta (asegurar).
                 Assistant.estado("Poca memoria: liberé el motor. Se enciende solo cuando le hables.")
@@ -175,6 +194,7 @@ object EngineManager {
                     Thread.sleep(500)
                     Engine.marcarSiArgumentoRechazado()   // si falló por una opción opcional, el reintento va en modo básico
                 }
+                liberado = false
                 Engine.start(c)
                 if (Engine.waitReady()) { listo = true; break }
             }
