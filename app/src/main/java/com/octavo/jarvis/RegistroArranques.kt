@@ -22,7 +22,8 @@ object RegistroArranques {
             primero = false
             val desdeAbrir = if (frio && Build.VERSION.SDK_INT >= 24)
                 SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() else 0L
-            val a = Arranque(BuildConfig.VERSION_NAME, if (frio) "frío" else "recarga", motorMs, preparacionMs, desdeAbrir,
+            val version = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
+            val a = Arranque(version, if (frio) "frío" else "recarga", motorMs, preparacionMs, desdeAbrir,
                 disco?.substringBefore(" (") ?: "sin caché", Recursos.muestrear(ctx).ramLibreMb, Termico.temperaturaBateria(ctx))
             val f = archivo(ctx)
             val anteriores = if (f.isFile) f.readLines().takeLast(199) else emptyList()
