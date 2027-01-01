@@ -91,6 +91,14 @@ object Motores {
             ultimoUso[rol] = System.currentTimeMillis()
             if (procs[rol]?.isAlive == true && saludable(rol)) return true
             if (!instalado(ctx, rol)) return false
+            // Con poca RAM, un solo especialista a la vez: el otro se apaga cuando termina lo que esté contestando
+            if (Recursos.muestrear(ctx).ramTotalMb in 1L until 4_608L) {
+                for (otro in Rol.values()) {
+                    if (otro == rol || procs[otro] == null) continue
+                    // Si el otro está respondiendo no se le espera ni se le corta: contesta el central
+                    if (!Turno.intentar(otro.puerto) { procs.remove(otro)?.let { cerrarYEsperar(it) } }) return false
+                }
+            }
             if (!ramSuficiente(ctx, rol)) return false
             estado("Encendiendo el modelo de ${rol.etiqueta}…")
             return try {
@@ -133,7 +141,7 @@ object Motores {
         while (System.currentTimeMillis() < fin) {
             if (procs[rol]?.isAlive != true) return false
             if (saludable(rol)) return true
-            Thread.sleep(700)
+            Thread.sleep(200)
         }
         return false
     }

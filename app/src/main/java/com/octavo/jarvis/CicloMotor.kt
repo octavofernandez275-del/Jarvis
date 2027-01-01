@@ -29,6 +29,12 @@ class LimiteRecuperacion(private val maximo: Int = 2, private val ventanaMs: Lon
     }
 }
 
+/** Cierra el proceso y espera a que muera, para que su memoria ya esté libre al volver. */
+fun cerrarYEsperar(p: Process): Boolean {
+    p.destroyForcibly()
+    return p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+}
+
 /** Avisa apenas termina el proceso, salvo que lo hayamos cerrado o reemplazado nosotros ([vigente] = false). */
 fun vigiarProceso(p: Process, vigente: () -> Boolean, alMorir: () -> Unit): Thread =
     Thread { runCatching { p.waitFor(); if (vigente()) alMorir() } }.apply { isDaemon = true; start() }

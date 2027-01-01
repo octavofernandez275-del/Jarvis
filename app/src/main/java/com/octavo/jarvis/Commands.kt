@@ -336,6 +336,9 @@ object Commands {
             Enfriamiento.activo -> "actuando: motor en los núcleos eficientes"
             else -> "en espera"
         }}. ${Termico.descripcion(ctx)}.")
+        if (f == "informe de rendimiento") return Reply(InformeRendimiento.resumir(
+            runCatching { java.io.File(ctx.filesDir, "mediciones_v5.csv").readLines() }.getOrDefault(emptyList())))
+        if (f == "informe de almacenamiento") return Reply(AlmacenCore.informe(ctx))
         if (f == "informe de arranques") return Reply(RegistroArranques.informe(ctx))
         if (f == "estado del motor") return Reply("Motor: ${EngineManager.estadoMotor().texto}.")
         if (f == "activa la cache en disco" || f == "desactiva la cache en disco") {

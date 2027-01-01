@@ -65,6 +65,7 @@ object CacheDisco {
     /** Al salir de la app: deja en disco la conversación ya leída. false = no se guardó. */
     fun guardarConversacion(ctx: Context, mensajes: List<Pair<String, String>>): Boolean = runCatching {
         if (Engine.experimentoActivo == "basico") return@runCatching false
+        if (!AlmacenCore.hayEspacio(ctx.filesDir.usableSpace, AlmacenCore.MINIMO_CONVERSACION)) return@runCatching false
         cancelado = false
         guardando = true
         Turno.reservar(Engine.PORT) {
@@ -111,6 +112,8 @@ object CacheDisco {
                 if (ok) { archivo.setLastModified(System.currentTimeMillis()); return@reservar "recuperada" }
                 archivo.delete()
             }
+            // Sin espacio no se escribe, y no cuenta como fallo de la caché
+            if (!AlmacenCore.hayEspacio(ctx.filesDir.usableSpace, AlmacenCore.MINIMO_BASE)) return@reservar "no guardada: poco espacio"
             val registro = File(ctx.filesDir, "cache-disco-clave")
             val motivo = MotivoCache.explicar(runCatching { registro.readText().split("\n") }.getOrDefault(emptyList()), partes)
             // Se conservan las dos más recientes (p. ej. al alternar entre dos modelos)
