@@ -51,12 +51,19 @@ object Enfriamiento {
         } else pidAplicado = -1
     }
 
-    private fun fijar(pid: Int, mascara: String): Boolean = try {
-        val p = ProcessBuilder("taskset", "-ap", mascara, pid.toString()).redirectErrorStream(true).start()
-        p.inputStream.readBytes()
-        (p.waitFor(2, TimeUnit.SECONDS) && p.exitValue() == 0).also { disponible = it }
-    } catch (_: Exception) {
-        disponible = false
-        false
+    private fun fijar(pid: Int, mascara: String): Boolean =
+        ejecutar(listOf("taskset", "-ap", mascara, pid.toString()), 2).also { disponible = it }
+
+    /** Primero se espera con límite y solo después se lee: leer antes dejaba el límite sin efecto. */
+    fun ejecutar(orden: List<String>, segundos: Long): Boolean {
+        var p: java.lang.Process? = null
+        return try {
+            p = ProcessBuilder(orden).redirectErrorStream(true).start()
+            p.waitFor(segundos, TimeUnit.SECONDS) && p.exitValue() == 0     // la salida es de unas pocas líneas
+        } catch (_: Exception) {
+            false
+        } finally {
+            p?.destroyForcibly()
+        }
     }
 }

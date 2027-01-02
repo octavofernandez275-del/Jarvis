@@ -242,6 +242,7 @@ object Assistant {
         if (Recursos.muestrear(app).bajaMemoria) return
         val copia = history.toList()
         calentando = true
+        val arranque = Engine.arranques
         Thread {
             try {
                 renovarSueno()
@@ -251,6 +252,8 @@ object Assistant {
             } finally {
                 calentando = false
                 renovarSueno()
+                // Si el motor se reinició mientras se guardaba, su preparación se había saltado: se hace ahora
+                if (Engine.arranques != arranque && Engine.cargado) prepararCache()
             }
         }.start()
     }

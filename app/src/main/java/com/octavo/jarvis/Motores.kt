@@ -67,9 +67,7 @@ object Motores {
         val c = URL("http://127.0.0.1:${rol.puerto}/health").openConnection() as HttpURLConnection
         c.connectTimeout = 800
         c.readTimeout = 800
-        val ok = c.responseCode == 200
-        c.disconnect()
-        ok
+        try { c.responseCode == 200 } finally { c.disconnect() }
     } catch (_: Exception) {
         false
     }
