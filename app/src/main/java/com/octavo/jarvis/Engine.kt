@@ -135,6 +135,8 @@ object Engine {
     /** Arranque cuya caché ya se usó (conversación o calentamiento). */
     @Volatile var arranqueUsado = -1
 
+    fun vivo() = proc?.isAlive == true
+
     @Synchronized
     fun start(ctx: Context) {
         if (proc?.isAlive == true) return
@@ -238,7 +240,7 @@ object Engine {
     @Volatile var ultimaCargaMs = 0L
         private set
 
-    fun waitReady(timeoutMs: Long = 180_000): Boolean {
+    fun waitReady(timeoutMs: Long = 180_000, medir: Boolean = true): Boolean {
         val desde = android.os.SystemClock.elapsedRealtime()
         val end = desde + timeoutMs
         while (android.os.SystemClock.elapsedRealtime() < end) {
@@ -258,7 +260,7 @@ object Engine {
                 c?.disconnect()
             }
             if (listo) {
-                ultimaCargaMs = android.os.SystemClock.elapsedRealtime() - desde
+                if (medir) ultimaCargaMs = android.os.SystemClock.elapsedRealtime() - desde
                 return true
             }
             // Sondeo rápido al principio; luego espaciarlo para no competir con la carga del GGUF.

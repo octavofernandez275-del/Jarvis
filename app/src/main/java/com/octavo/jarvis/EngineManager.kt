@@ -167,6 +167,8 @@ object EngineManager {
             appCtx = c
             limpiarUnaVez()      // nunca dar por bueno un motor huérfano que se va a cerrar
             if (saludable()) return@synchronized true
+            // Al volver a la app el motor puede tardar en contestar (memoria paginada): se le espera sin anunciar un arranque
+            if (Engine.vivo() && Engine.waitReady(5_000, medir = false)) return@synchronized true
             var listo = false
             for (intento in 1..2) {
                 estado(if (intento == 1) "Despertando el motor…" else "Reintentando el motor…")

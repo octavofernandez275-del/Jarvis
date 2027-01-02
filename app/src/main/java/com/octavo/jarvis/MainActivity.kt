@@ -580,20 +580,26 @@ class MainActivity : Activity(), Assistant.Ui {
 
     // ---------- Ciclo de vida ----------
 
+    /** Conversación que ya está dibujada al salir (null en una pantalla recién creada). */
+    private var pintado: String? = null
+
     override fun onStart() {
         super.onStart()
         Assistant.ui = this
         Assistant.visible = true
         tic.removeCallbacks(actualizarPaneles); tic.post(actualizarPaneles)
-        // Repintar lo ocurrido mientras la pantalla no estaba a la vista
-        mensajes.removeAllViews()
-        burbuja = null; burbujaCont = null; burbujaTexto.setLength(0); inicioLinea = true
-        val previo = Assistant.transcript.toString().takeLast(8_000)
-        vacio.visibility = if (previo.isBlank()) View.VISIBLE else View.GONE
-        llenarAtajos()
-        ajustarReactor()
-        alimentar(previo)
-        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        // Reconstruir la conversación cuesta tiempo: solo si cambió mientras la pantalla no estaba a la vista
+        if (pintado != Assistant.transcript.toString() || mensajes.childCount == 0) {
+            // Repintar lo ocurrido mientras la pantalla no estaba a la vista
+            mensajes.removeAllViews()
+            burbuja = null; burbujaCont = null; burbujaTexto.setLength(0); inicioLinea = true
+            val previo = Assistant.transcript.toString().takeLast(8_000)
+            vacio.visibility = if (previo.isBlank()) View.VISIBLE else View.GONE
+            llenarAtajos()
+            ajustarReactor()
+            alimentar(previo)
+            scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        }
         pintarEstado(Assistant.estadoTexto)
         manosLibres(HandsFree.activo)
         pulso?.resume()
@@ -608,6 +614,7 @@ class MainActivity : Activity(), Assistant.Ui {
         tic.removeCallbacks(actualizarPaneles)
         pulso?.pause()
         pulsoManos?.pause()
+        pintado = Assistant.transcript.toString()
         Assistant.guardarTranscript(true)        // al salir queda guardado lo que se veía (por si Android cierra la app)
         Assistant.visible = false
         Assistant.ui = null
