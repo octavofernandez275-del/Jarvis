@@ -30,6 +30,26 @@ object InformeRendimiento {
         return (o[(o.size - 1) / 2] + o[o.size / 2]) / 2
     }
 
+    /** Normal frente al modo almacenamiento, con todas las versiones medidas. */
+    fun compararModos(lineas: List<String>): String {
+        val columnas = lineas.firstOrNull { it.startsWith("hora_ms,") }?.split(",") ?: return "Todavía no hay mediciones."
+        val filas = lineas.map { campos(it) }.filter { it.size == columnas.size }
+        return listOf("normal" to "Normal", AlmacenPrimero.EXPERIMENTO to "Almacenamiento").joinToString("\n") { (modo, nombre) ->
+            val g = filas.filter { it.getOrNull(columnas.indexOf("experimento")) == modo }
+            fun numeros(c: List<String>, n: String) = c.getOrNull(columnas.indexOf(n))?.toDoubleOrNull()
+            val lectura = g.mapNotNull { c ->
+                val t = numeros(c, "tok_leidos") ?: 0.0
+                val ms = numeros(c, "prefill_ms") ?: 0.0
+                if (t >= 40 && ms > 0) t * 1000 / ms else null
+            }
+            val gen = g.filter { (numeros(it, "tok_salida") ?: 0.0) >= 50 }.mapNotNull { numeros(it, "tok_s") }
+            val ram = g.mapNotNull { numeros(it, "ram_motor_mb") }.filter { it > 0 }
+            fun v(l: List<Double>, unidad: String) =
+                if (l.size < MUESTRAS) "faltan muestras" else "%.0f %s (%d)".format(mediana(l), unidad, l.size)
+            "$nombre: lectura ${v(lectura, "tok/s")}, generación ${v(gen, "tok/s")}, RAM ${v(ram, "MB")}"
+        }
+    }
+
     fun resumir(lineas: List<String>): String {
         val columnas = lineas.firstOrNull { it.startsWith("hora_ms,") }?.split(",") ?: return "Todavía no hay mediciones."
         val versiones = HashMap<String, Datos>()

@@ -201,7 +201,7 @@ object Commands {
         }
         // Durante una prueba larga no se cambia ni se mide nada más
         if ((Autoprueba.activa || Optimizador.activa) && listOf("benchmark", "comparativo", "experimento", "optimizar", "usa ", "pon ",
-                "ajusta ", "hilos de", "modo ", "prioridad", "nucleos", "activa la cache", "desactiva la cache").any { f.startsWith(it) })
+                "ajusta ", "hilos de", "modo ", "prioridad", "nucleos", "activa la cache", "desactiva la cache", "activa el modo", "desactiva el modo").any { f.startsWith(it) })
             return Reply("Hay una prueba en marcha. Espera a que termine.")
         if (Optimizador.activa && f == "autoprueba") return Reply("Estoy optimizando la velocidad. Espera a que termine.")
 
@@ -337,6 +337,17 @@ object Commands {
             else -> "en espera"
         }}. ${Termico.descripcion(ctx)}.")
         if (f == "informe de rendimiento") return Reply(InformeRendimiento.resumir(
+            runCatching { java.io.File(ctx.filesDir, "mediciones_v5.csv").readLines() }.getOrDefault(emptyList())))
+        if (f == "activa el modo almacenamiento" || f == "desactiva el modo almacenamiento") {
+            if (Assistant.ocupado || Assistant.calentando) return Reply("Espera a «Jarvis listo» y repítelo.")
+            val on = f.startsWith("activa")
+            Experimento.fijar(ctx, if (on) AlmacenPrimero.EXPERIMENTO else "normal")
+            if (on) Ajustes.fijarCacheDisco(ctx, true)
+            return Reply("Modo almacenamiento ${if (on) "activado: menos RAM propia, pero leeré más despacio" else "desactivado"}. Reinicio el motor.",
+                despues = { Assistant.recargarModelo() })
+        }
+        if (f == "estado del modo almacenamiento") return Reply(AlmacenPrimero.informe(ctx))
+        if (f == "comparar modos") return Reply(InformeRendimiento.compararModos(
             runCatching { java.io.File(ctx.filesDir, "mediciones_v5.csv").readLines() }.getOrDefault(emptyList())))
         if (f == "informe de almacenamiento") return Reply(AlmacenCore.informe(ctx))
         if (f == "informe de arranques") return Reply(RegistroArranques.informe(ctx))

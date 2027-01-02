@@ -41,7 +41,7 @@ object Enfriamiento {
         val ctx = app ?: return
         val (eficientes, todos) = mascaras(Cpu.capacidades() ?: return) ?: return
         // Con un experimento o con núcleos fijos no se toca la afinidad que ya se haya elegido
-        val permitido = Ajustes.enfriamiento(ctx) && Experimento.actual(ctx) == "normal" && !Ajustes.nucleosFijos(ctx)
+        val permitido = Ajustes.enfriamiento(ctx) && Experimento.actual(ctx).let { it == "normal" || it == AlmacenPrimero.EXPERIMENTO } && !Ajustes.nucleosFijos(ctx)
         val caliente = permitido && decidir(pidAplicado == pid, Termico.nivel(ctx), Termico.temperaturaBateria(ctx))
         if (caliente) {
             // Se repite en cada revisión para alcanzar también hilos nuevos

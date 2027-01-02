@@ -146,6 +146,10 @@ object Engine {
 
     fun vivo() = proc?.isAlive == true
 
+    /** /proc/<pid>/status del servidor, o null si no está en marcha. */
+    fun estadoProceso(): String? = proc?.takeIf { it.isAlive }?.let { pidDe(it) }
+        ?.let { runCatching { File("/proc/$it/status").readText() }.getOrNull() }
+
     @Synchronized
     fun start(ctx: Context) {
         if (proc?.isAlive == true) return
