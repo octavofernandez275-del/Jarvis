@@ -40,9 +40,6 @@ object Ajustes {
     fun cacheDisco(ctx: Context): Boolean = p(ctx).getBoolean("cache_disco", true)
     fun fijarCacheDisco(ctx: Context, v: Boolean) { p(ctx).edit().putBoolean("cache_disco", v).apply() }
 
-    fun enfriamiento(ctx: Context): Boolean = p(ctx).getBoolean("enfriamiento", true)
-    fun fijarEnfriamiento(ctx: Context, v: Boolean) { p(ctx).edit().putBoolean("enfriamiento", v).apply() }
-
     fun flash(ctx: Context): String = p(ctx).getString("flash", "auto") ?: "auto"
     fun fijarFlash(ctx: Context, v: String) { p(ctx).edit().putString("flash", v).apply() }
 

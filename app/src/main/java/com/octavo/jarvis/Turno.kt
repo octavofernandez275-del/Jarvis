@@ -22,14 +22,6 @@ object Turno {
         try { return accion() } finally { c.unlock() }
     }
 
-    /** Hace [accion] solo si el motor está libre ahora mismo; false = está respondiendo y no se espera. */
-    fun intentar(puerto: Int, accion: () -> Unit): Boolean {
-        val c = cerrojos.getOrPut(puerto) { ReentrantLock(true) }
-        if (!c.tryLock()) return false
-        try { accion() } finally { c.unlock() }
-        return true
-    }
-
     fun <T> peticion(puerto: Int, accion: (Datos) -> T): T {
         val llegada = System.nanoTime()
         return reservar(puerto) {

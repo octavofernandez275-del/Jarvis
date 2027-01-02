@@ -67,7 +67,9 @@ object Motores {
         val c = URL("http://127.0.0.1:${rol.puerto}/health").openConnection() as HttpURLConnection
         c.connectTimeout = 800
         c.readTimeout = 800
-        try { c.responseCode == 200 } finally { c.disconnect() }
+        val ok = c.responseCode == 200
+        c.disconnect()
+        ok
     } catch (_: Exception) {
         false
     }
@@ -89,14 +91,6 @@ object Motores {
             ultimoUso[rol] = System.currentTimeMillis()
             if (procs[rol]?.isAlive == true && saludable(rol)) return true
             if (!instalado(ctx, rol)) return false
-            // Con poca RAM, un solo especialista a la vez: el otro se apaga cuando termina lo que esté contestando
-            if (Recursos.muestrear(ctx).ramTotalMb in 1L until 4_608L) {
-                for (otro in Rol.values()) {
-                    if (otro == rol || procs[otro] == null) continue
-                    // Si el otro está respondiendo no se le espera ni se le corta: contesta el central
-                    if (!Turno.intentar(otro.puerto) { procs.remove(otro)?.let { cerrarYEsperar(it) } }) return false
-                }
-            }
             if (!ramSuficiente(ctx, rol)) return false
             estado("Encendiendo el modelo de ${rol.etiqueta}…")
             return try {
@@ -139,7 +133,7 @@ object Motores {
         while (System.currentTimeMillis() < fin) {
             if (procs[rol]?.isAlive != true) return false
             if (saludable(rol)) return true
-            Thread.sleep(200)
+            Thread.sleep(700)
         }
         return false
     }

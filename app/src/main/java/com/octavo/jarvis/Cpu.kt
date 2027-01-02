@@ -17,7 +17,7 @@ object Cpu {
     }
 
     /** "Potencia" de cada núcleo (índice = número de núcleo), o null si el kernel no la informa. */
-    internal fun capacidades(): List<Int>? {
+    private fun capacidades(): List<Int>? {
         val n = Runtime.getRuntime().availableProcessors()
         if (n < 2 || n > 62) return null
         // Primero la capacidad que declara el kernel; si no existe, la frecuencia máxima
