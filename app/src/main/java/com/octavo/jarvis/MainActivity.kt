@@ -146,7 +146,6 @@ class MainActivity : Activity(), Assistant.Ui {
 
         input = EditText(this).apply {
             hint = HINT
-            isEnabled = false
             imeOptions = EditorInfo.IME_ACTION_SEND
             maxLines = 1
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -286,7 +285,13 @@ class MainActivity : Activity(), Assistant.Ui {
             else { HandsFree.vigiaPedida = true; onManosLibres() }
             true
         }
-        input.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_SEND) { send(); true } else false }
+        // Se puede escribir desde el primer momento; enviar sigue esperando a que haya modelo
+        input.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_SEND) { if (sendBtn.isEnabled) send(); true } else false }
+        input.setOnClickListener {
+            input.requestFocus()
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
     }
 
     private fun marco() = MarcoHud(resources.displayMetrics.density)
@@ -598,7 +603,7 @@ class MainActivity : Activity(), Assistant.Ui {
             llenarAtajos()
             ajustarReactor()
             alimentar(previo)
-            scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+            scroll.post { irAlFinal() }
         }
         pintarEstado(Assistant.estadoTexto)
         manosLibres(HandsFree.activo)
@@ -687,7 +692,7 @@ class MainActivity : Activity(), Assistant.Ui {
     override fun texto(t: String) {
         val abajo = alFinal()
         alimentar(t)
-        if (abajo) scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        if (abajo) scroll.post { irAlFinal() }
     }
 
     private var borradorVista: TextView? = null
@@ -712,7 +717,7 @@ class MainActivity : Activity(), Assistant.Ui {
             ajustarReactor()
         }
         tv.text = "$t ▌\n(toca para detener)"
-        if (abajo) scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        if (abajo) scroll.post { irAlFinal() }
     }
 
     override fun estado(s: String) { pintarEstado(s) }
@@ -752,6 +757,9 @@ class MainActivity : Activity(), Assistant.Ui {
             repeatCount = android.animation.ValueAnimator.INFINITE; start()
         }
     }
+
+    /** Baja hasta el último mensaje sin mover el foco (fullScroll podía quitárselo al campo de texto). */
+    private fun irAlFinal() { scroll.scrollTo(0, mensajes.bottom) }
 
     override fun habilitar() {
         input.isEnabled = true
